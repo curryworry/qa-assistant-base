@@ -243,11 +243,13 @@ class MetaClient:
             return []
 
     def get_ads(self, campaign_id):
+        # Use strings for fields that might not be in the SDK constants
         fields = [
             Ad.Field.id,
             Ad.Field.name,
             Ad.Field.creative,
-            Ad.Field.adset_id, # Link to Ad Set
+            Ad.Field.adset_id,
+            'tracking_specs', # Use string to avoid AttributeError if SDK is old
         ]
         
         try:
@@ -259,10 +261,25 @@ class MetaClient:
                 creative_id = ad.get('creative', {}).get('id')
                 creative_details = self._get_creative_details(creative_id) if creative_id else {}
                 
+                # Extract Pixel ID from tracking_specs
+                pixel_id = "N/A"
+                if ad.get('tracking_specs'):
+                    for spec in ad.get('tracking_specs'):
+                        # Check for offsite_conversion
+                        if spec.get('action.type') == ['offsite_conversion']:
+                             pixel_id = spec.get('application')
+                             break
+                        # Sometimes it's a string, or structure varies. 
+                        # Fallback for simple check
+                        if 'application' in spec and 'offsite_conversion' in str(spec.get('action.type')):
+                            pixel_id = spec.get('application')
+                            
+                
                 results.append({
                     "id": ad.get('id'),
                     "name": ad.get('name'),
                     "ad_set_id": ad.get('adset_id'),
+                    "pixel_id": pixel_id,
                     **creative_details
                 })
             return results
@@ -273,15 +290,18 @@ class MetaClient:
     def _get_creative_details(self, creative_id):
         from facebook_business.adobjects.adcreative import AdCreative
         
+        # Use strings for newer/specific fields to ensure safety
         fields = [
             AdCreative.Field.title,
             AdCreative.Field.body,
             AdCreative.Field.object_story_spec,
-            AdCreative.Field.asset_feed_spec, # For dynamic implementations
+            'asset_feed_spec', # For dynamic/Advantage+
             AdCreative.Field.call_to_action_type,
             AdCreative.Field.image_url,
             AdCreative.Field.thumbnail_url,
-            AdCreative.Field.video_id, # If video
+            AdCreative.Field.video_id,
+            'instagram_actor_id', # IG Account
+            'degrees_of_freedom_spec', # Enhancements info
         ]
         
         try:
@@ -292,18 +312,64 @@ class MetaClient:
             link_data = story_spec.get('link_data', {})
             video_data = story_spec.get('video_data', {})
             photo_data = story_spec.get('photo_data', {})
+            asset_feed = creative.get('asset_feed_spec', {})
             
-            # Standard Creative extraction
-            headline = creative.get('title') or link_data.get('name') or video_data.get('title')
-            primary_text = creative.get('body') or link_data.get('message') or video_data.get('message')
-            description = link_data.get('description') or link_data.get('caption')
-            website_url = link_data.get('link') or video_data.get('call_to_action', {}).get('value', {}).get('link')
-            display_link = link_data.get('display_url')
-            call_to_action = creative.get('call_to_action_type') or link_data.get('call_to_action', {}).get('type')
+            # --- Identity ---
+            page_id = story_spec.get('page_id')
+            instagram_id = creative.get('instagram_actor_id')
             
-            image_url = creative.get('image_url') or link_data.get('picture') or creative.get('thumbnail_url')
+            # --- Content Extraction ---
+            headline = None
+            primary_text = None
+            description = None
+            website_url = None
+            display_link = None
+            call_to_action = None
+            image_url = None
             
-            # Return flat dictionary
+            # Try Standard (Object Story Spec) first
+            if link_data or video_data or photo_data:
+                headline = creative.get('title') or link_data.get('name') or video_data.get('title')
+                primary_text = creative.get('body') or link_data.get('message') or video_data.get('message')
+                description = link_data.get('description') or link_data.get('caption')
+                website_url = link_data.get('link') or video_data.get('call_to_action', {}).get('value', {}).get('link')
+                display_link = link_data.get('display_url')
+                call_to_action = creative.get('call_to_action_type') or link_data.get('call_to_action', {}).get('type')
+                image_url = creative.get('image_url') or link_data.get('picture') or creative.get('thumbnail_url')
+
+            # Try Asset Feed (Dynamic / Advantage+) if standard failed or to supplement
+            if not headline and asset_feed:
+                # asset_feed_spec has lists like 'titles', 'bodies', 'images', 'descriptions'
+                # We'll take the first one of each as a representative sample
+                
+                titles = asset_feed.get('titles', [])
+                if titles: headline = titles[0].get('text')
+                
+                bodies = asset_feed.get('bodies', [])
+                if bodies: primary_text = bodies[0].get('text')
+                
+                descriptions = asset_feed.get('descriptions', [])
+                if descriptions: description = descriptions[0].get('text')
+                
+                # Images / Videos
+                images = asset_feed.get('images', [])
+                if images: image_url = images[0].get('url')
+                
+                # Links
+                link_urls = asset_feed.get('link_urls', [])
+                if link_urls: website_url = link_urls[0].get('website_url')
+                
+                # CTA
+                ctas = asset_feed.get('call_to_action_types', [])
+                if ctas: call_to_action = ctas[0]
+                
+            # --- Enhancements / Features ---
+            dof_spec = creative.get('degrees_of_freedom_spec')
+            enhancements = "Standard"
+            if dof_spec:
+                 # presence of this often implies Advantage+ or similar
+                 enhancements = "Advantage+ / Dynamic"
+
             return {
                 "headline": headline,
                 "primary_text": primary_text,
@@ -312,7 +378,9 @@ class MetaClient:
                 "display_link": display_link,
                 "call_to_action": call_to_action,
                 "image_url": image_url,
-                # "asset_feed_spec": creative.get('asset_feed_spec') # Raw dump for complex dynamic ads if needed
+                "page_id": page_id,
+                "instagram_id": instagram_id,
+                "enhancements": enhancements,
             }
         except Exception as e:
             print(f"Error fetching creative {creative_id}: {e}")
