@@ -1,0 +1,6 @@
+/* Reseting default Vite styles to avoid conflicts */
+body {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}

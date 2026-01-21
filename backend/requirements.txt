@@ -1,0 +1,4 @@
+flask
+facebook_business
+python-dotenv
+flask-cors
