@@ -67,6 +67,10 @@ const CampaignReport = ({ data }) => {
               {ad.image_url && <img src={ad.image_url} alt="Ad Creative" className="ad-preview" />}
               <div className="ad-details">
                 <div><strong>ID:</strong> {ad.id}</div>
+                <div><strong>Identity:</strong> Page: {ad.page_name || 'N/A'}, IG: {ad.instagram_handle || 'N/A'}</div>
+                <div><strong>Pixel ID:</strong> {ad.pixel_id}</div>
+                <div><strong>Enhancements:</strong> {ad.enhancements}</div>
+                <hr style={{ margin: '10px 0', border: '0', borderTop: '1px solid #eee' }} />
                 <div><strong>Headline:</strong> {ad.headline}</div>
                 <div><strong>Primary Text:</strong> {ad.primary_text}</div>
                 <div><strong>Description:</strong> {ad.description}</div>

@@ -2,6 +2,7 @@ from facebook_business.api import FacebookAdsApi
 from facebook_business.adobjects.campaign import Campaign
 from facebook_business.adobjects.adset import AdSet
 from facebook_business.adobjects.ad import Ad
+from facebook_business.adobjects.page import Page
 import os
 
 class MetaClient:
@@ -9,6 +10,7 @@ class MetaClient:
         self.access_token = access_token or os.getenv('ACCESS_TOKEN')
         self.app_id = app_id or os.getenv('META_APP_ID')
         self.app_secret = app_secret or os.getenv('META_APP_SECRET')
+        self.identity_cache = {} # Cache for names/handles
         
         if not self.access_token:
             raise ValueError("Access Token is required")
@@ -287,6 +289,24 @@ class MetaClient:
             print(f"Error fetching ads for campaign {campaign_id}: {e}")
             return []
 
+    def _resolve_identity_name(self, object_id, type_hint='page'):
+        if not object_id:
+            return None
+        
+        if object_id in self.identity_cache:
+            return self.identity_cache[object_id]
+            
+        try:
+            # Generic node fetch to be flexible
+            # For Pages: name. For IG Users: username.
+            node = Page(object_id).api_get(fields=['name', 'username'])
+            name = node.get('name') or node.get('username') or object_id
+            self.identity_cache[object_id] = name
+            return name
+        except Exception:
+            # Fallback if permission issues or not found
+            return object_id
+
     def _get_creative_details(self, creative_id):
         from facebook_business.adobjects.adcreative import AdCreative
         
@@ -300,8 +320,9 @@ class MetaClient:
             AdCreative.Field.image_url,
             AdCreative.Field.thumbnail_url,
             AdCreative.Field.video_id,
-            'instagram_actor_id', # IG Account
+            # 'instagram_actor_id', # Removed to avoid warning/error - check story_spec instead
             'degrees_of_freedom_spec', # Enhancements info
+            # 'creative_features_spec', # Caused 400 Error - Access via dof_spec if present
         ]
         
         try:
@@ -315,8 +336,23 @@ class MetaClient:
             asset_feed = creative.get('asset_feed_spec', {})
             
             # --- Identity ---
+            # Page ID usually in story_spec
             page_id = story_spec.get('page_id')
-            instagram_id = creative.get('instagram_actor_id')
+            page_name = self._resolve_identity_name(page_id, 'page') if page_id else "N/A"
+            
+            # IG ID Search Strategy:
+            # 1. Root level (instagram_actor_id)
+            # 2. story_spec level (instagram_actor_id OR instagram_user_id)
+            # 3. link_data / photo_data / video_data level
+            instagram_id = (
+                creative.get('instagram_actor_id') or 
+                story_spec.get('instagram_actor_id') or 
+                story_spec.get('instagram_user_id') or 
+                link_data.get('instagram_actor_id') or 
+                photo_data.get('instagram_actor_id') or 
+                video_data.get('instagram_actor_id')
+            )
+            instagram_handle = self._resolve_identity_name(instagram_id, 'instagram') if instagram_id else "N/A"
             
             # --- Content Extraction ---
             headline = None
@@ -364,11 +400,73 @@ class MetaClient:
                 if ctas: call_to_action = ctas[0]
                 
             # --- Enhancements / Features ---
-            dof_spec = creative.get('degrees_of_freedom_spec')
-            enhancements = "Standard"
-            if dof_spec:
-                 # presence of this often implies Advantage+ or similar
-                 enhancements = "Advantage+ / Dynamic"
+            active_enhancements = []
+            
+            # Mapping based on Meta Docs
+            FEATURE_MAPPING = {
+                'standard_enhancements': 'Standard Enhancements',
+                'image_touchups': 'Image Touchups',
+                'enhance_cta': 'Enhance CTA',
+                'pac_relaxation': 'Flex Media',
+                'image_templates': 'Image Templates (Overlays)',
+                'media_type_automation': 'Dynamic Media',
+                'music': 'Music',
+                'video_auto_crop': 'Video Auto-Crop',
+                'text_optimizations': 'Text Optimizations',
+                'text_translation': 'Text Translation',
+                'image_brightness_and_contrast': 'Brightness & Contrast',
+                'image_background_gen': 'Gen AI Backgrounds',
+                'product_extensions': 'Product Extensions'
+            }
+            
+            # 1. Check creative_features_spec (Inside degrees_of_freedom_spec)
+            # Root fetch failed for user, so rely on nested spec
+            dof_spec = creative.get('degrees_of_freedom_spec') or {}
+            features_spec = dof_spec.get('creative_features_spec')
+            
+            if features_spec:
+                 for feature, details in features_spec.items():
+                     if isinstance(details, dict) and details.get('enroll_status') == 'OPT_IN':
+                         label = FEATURE_MAPPING.get(feature, feature.replace('_', ' ').title())
+                         active_enhancements.append(label)
+            
+            # 2. Check Dynamic Media (media_type_automation) in story data
+            # Check in photo_data or video_data
+            media_automation = (
+                photo_data.get('media_type_automation') or 
+                video_data.get('media_type_automation')
+            )
+            if media_automation == 'opt_in':
+                 active_enhancements.append("Dynamic Media")
+            
+            # 3. Check Asset Feed Spec (Advantage+ Creative)
+            if asset_feed:
+                ad_formats = asset_feed.get('ad_formats', [])
+                opt_type = asset_feed.get('optimization_type')
+                
+                # If AUTOMATIC_FORMAT is present, it means "All Optimizations Active"
+                # But user wants specific flags. We can infer them based on typical Advantage+ behavior
+                # or check if specific assets are provided that trigger them.
+                
+                if 'AUTOMATIC_FORMAT' in ad_formats:
+                    # AUTOMATIC_FORMAT implies the Advantage+ system is conducting optimization.
+                    # Without granular flags from the API, we label it generally.
+                    if not active_enhancements:
+                        active_enhancements.append("Advantage+ Creative")
+                
+                # Check Optimization Type specifically (can coexist with Automatic Format)
+                if opt_type == 'PLACEMENT':
+                    active_enhancements.append("Flex Media") # Placement optimization = Flex Media / PAC
+                else:
+                    if not active_enhancements:
+                         active_enhancements.append("Dynamic / Asset Feed")
+
+            if not active_enhancements:
+                # Fallback: check outdated standard switch if no spec found
+                if dof_spec and not features_spec:
+                     active_enhancements.append("Advantage+ (Legacy)")
+            
+            enhancements_str = ", ".join(active_enhancements) if active_enhancements else "None"
 
             return {
                 "headline": headline,
@@ -378,10 +476,10 @@ class MetaClient:
                 "display_link": display_link,
                 "call_to_action": call_to_action,
                 "image_url": image_url,
-                "page_id": page_id,
-                "instagram_id": instagram_id,
-                "enhancements": enhancements,
+                "page_name": page_name,
+                "instagram_handle": instagram_handle,
+                "enhancements": enhancements_str,
             }
         except Exception as e:
-            print(f"Error fetching creative {creative_id}: {e}")
+            print(f"Error fetching looking up creative {creative_id}: {e}")
             return {}
