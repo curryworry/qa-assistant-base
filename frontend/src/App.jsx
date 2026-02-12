@@ -16,7 +16,8 @@ function App() {
     setReportData(null);
 
     try {
-      const response = await fetch(`http://127.0.0.1:5001/api/report/${campaignId}`);
+      const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001';
+      const response = await fetch(`${API_URL}/api/report/${campaignId}`);
       const data = await response.json();
 
       if (!response.ok) {
