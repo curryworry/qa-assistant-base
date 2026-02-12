@@ -24,10 +24,9 @@ We will use [Render](https://render.com/) for the Flask backend.
 3.  **Environment Variables**:
     *   Scroll down to the "Environment Variables" section.
     *   Add the following keys from your local `.env`:
-        *   `META_ACCESS_TOKEN`
-        *   `META_AD_ACCOUNT_ID`
-        *   `META_APP_ESCRET`
+        *   `ACCESS_TOKEN`
         *   `META_APP_ID`
+        *   `META_APP_SECRET`
 4.  **Deploy**: Click **Create Web Service**.
 5.  **Copy the URL**: Once deployed, Render will give you a URL (e.g., `https://qa-assistant-backend.onrender.com`). **Save this URL.**
 
