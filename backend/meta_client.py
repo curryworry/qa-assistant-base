@@ -26,6 +26,10 @@ class MetaClient:
             Campaign.Field.daily_budget,
             Campaign.Field.lifetime_budget,
             Campaign.Field.bid_strategy,
+            'status',
+            'effective_status',
+            'start_time',
+            'stop_time',
         ]
         
         try:
@@ -43,6 +47,11 @@ class MetaClient:
                 "budget_type": budget_type,
                 "budget_amount": budget_amount,
                 "bid_strategy": campaign.get('bid_strategy'),
+                "status": campaign.get('effective_status') or campaign.get('status'),
+                "start_date": self._format_date(campaign.get('start_time')),
+                "end_date": self._format_date(campaign.get('stop_time')),
+                "start_time_raw": campaign.get('start_time'),
+                "end_time_raw": campaign.get('stop_time'),
             }
         except Exception as e:
             print(f"Error fetching campaign {campaign_id}: {e}")
@@ -212,6 +221,8 @@ class MetaClient:
             AdSet.Field.promoted_object,
             AdSet.Field.optimization_goal,
             AdSet.Field.adset_schedule,
+            'status',
+            'effective_status',
         ]
         
         try:
@@ -227,10 +238,13 @@ class MetaClient:
                 results.append({
                     "id": ad_set.get('id'),
                     "name": ad_set.get('name'),
+                    "status": ad_set.get('effective_status') or ad_set.get('status'),
                     "conversion_location": ad_set.get('destination_type'), 
                     "performance_goal": ad_set.get('optimization_goal'),
                     "start_date": self._format_date(ad_set.get('start_time')),
                     "end_date": self._format_date(ad_set.get('end_time')),
+                    "start_time_raw": ad_set.get('start_time'),
+                    "end_time_raw": ad_set.get('end_time'),
                     "ad_schedule": ad_set.get('adset_schedule'),
                     # Use the exported dict for targeting fields
                     "geo_targeting": self._format_location(targeting.get('geo_locations')),
