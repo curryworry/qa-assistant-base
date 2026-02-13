@@ -70,6 +70,19 @@ const CampaignReport = ({ data }) => {
                 <div><strong>Identity:</strong> Page: {ad.page_name || 'N/A'}, IG: {ad.instagram_handle || 'N/A'}</div>
                 <div><strong>Pixel ID:</strong> {ad.pixel_id}</div>
                 <div><strong>Enhancements:</strong> {ad.enhancements}</div>
+                <div>
+                  <strong>Browser Add-ons:</strong>{' '}
+                  {ad.browser_addons_enabled
+                    ? (ad.browser_addons && ad.browser_addons.length ? ad.browser_addons.join(', ') : 'Enabled')
+                    : 'None'}
+                </div>
+                {ad.browser_addons_details?.call && (
+                  <div>
+                    <strong>Call Add-on:</strong>{' '}
+                    {ad.browser_addons_details.call.destination_type || 'Unknown'}
+                    {ad.browser_addons_details.call.phone_number ? ` (${ad.browser_addons_details.call.phone_number})` : ''}
+                  </div>
+                )}
                 <hr style={{ margin: '10px 0', border: '0', borderTop: '1px solid #eee' }} />
                 <div><strong>Headline:</strong> {ad.headline}</div>
                 <div><strong>Primary Text:</strong> {ad.primary_text}</div>

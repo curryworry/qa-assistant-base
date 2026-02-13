@@ -399,6 +399,50 @@ class MetaClient:
                 ctas = asset_feed.get('call_to_action_types', [])
                 if ctas: call_to_action = ctas[0]
                 
+            # --- Browser Add-ons ---
+            browser_addons = []
+            browser_addons_details = {}
+
+            def add_browser_addon(name, details=None):
+                if name and name not in browser_addons:
+                    browser_addons.append(name)
+                if details:
+                    browser_addons_details[name.lower().replace(" ", "_")] = details
+
+            # Call browser add-on is exposed via asset_feed_spec.call_ads_configuration.
+            call_ads_configuration = asset_feed.get('call_ads_configuration') if hasattr(asset_feed, 'get') else None
+            if call_ads_configuration:
+                phone_number = call_ads_configuration.get('phone_number')
+                destination_type = call_ads_configuration.get('call_destination_type')
+                add_browser_addon("Call", {
+                    "destination_type": destination_type,
+                    "phone_number": phone_number,
+                })
+
+            # Some browser add-ons are encoded in CTA value fields on object_story_spec.link_data.
+            cta_value = link_data.get('call_to_action', {}).get('value', {}) if hasattr(link_data, 'get') else {}
+            cta_type = (
+                link_data.get('call_to_action', {}).get('type')
+                or creative.get('call_to_action_type')
+            ) if hasattr(link_data, 'get') else creative.get('call_to_action_type')
+
+            lead_gen_form_id = cta_value.get('lead_gen_form_id') if hasattr(cta_value, 'get') else None
+            if lead_gen_form_id:
+                add_browser_addon("Instant Form", {
+                    "lead_gen_form_id": lead_gen_form_id,
+                })
+
+            if isinstance(cta_type, str) and 'WHATSAPP' in cta_type.upper():
+                add_browser_addon("WhatsApp")
+
+            # Heuristic fallbacks for other add-ons where naming may vary by objective/ad type.
+            if hasattr(asset_feed, 'keys'):
+                lower_keys = [key.lower() for key in asset_feed.keys()]
+                if any('whatsapp' in key for key in lower_keys):
+                    add_browser_addon("WhatsApp")
+                if any(('instant' in key and 'form' in key) or 'lead' in key for key in lower_keys):
+                    add_browser_addon("Instant Form")
+
             # --- Enhancements / Features ---
             active_enhancements = []
 
@@ -501,6 +545,9 @@ class MetaClient:
                 "page_name": page_name,
                 "instagram_handle": instagram_handle,
                 "enhancements": enhancements_str,
+                "browser_addons_enabled": bool(browser_addons),
+                "browser_addons": browser_addons,
+                "browser_addons_details": browser_addons_details,
             }
         except Exception as e:
             print(f"Error fetching looking up creative {creative_id}: {e}")
