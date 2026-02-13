@@ -444,11 +444,17 @@ class MetaClient:
                     add_browser_addon("Instant Form")
 
             # --- Enhancements / Features ---
-            active_enhancements = []
+            explicit_opt_in_enhancements = []
+            explicit_opt_out_count = 0
+            implicit_enhancement_signals = []
 
-            def add_enhancement(label):
-                if label and label not in active_enhancements:
-                    active_enhancements.append(label)
+            def add_explicit_opt_in(label):
+                if label and label not in explicit_opt_in_enhancements:
+                    explicit_opt_in_enhancements.append(label)
+
+            def add_implicit_signal(label):
+                if label and label not in implicit_enhancement_signals:
+                    implicit_enhancement_signals.append(label)
             
             # Mapping based on Meta Docs
             FEATURE_MAPPING = {
@@ -489,7 +495,9 @@ class MetaClient:
                     enroll_status = details.get('enroll_status') if hasattr(details, 'get') else None
                     if enroll_status == 'OPT_IN':
                         label = FEATURE_MAPPING.get(feature, feature.replace('_', ' ').title())
-                        add_enhancement(label)
+                        add_explicit_opt_in(label)
+                    elif enroll_status == 'OPT_OUT':
+                        explicit_opt_out_count += 1
             
             # 2. Check Dynamic Media (media_type_automation) in story data
             # Check in photo_data or video_data. The API can return either OPT_IN or opt_in.
@@ -498,12 +506,12 @@ class MetaClient:
                 video_data.get('media_type_automation')
             )
             if isinstance(media_automation, str) and media_automation.upper() == 'OPT_IN':
-                 add_enhancement("Dynamic Media")
+                 add_implicit_signal("Dynamic Media")
 
             # 3. Music can be enabled via asset_feed_spec.audios
             audios = asset_feed.get('audios') if hasattr(asset_feed, 'get') else None
             if audios:
-                add_enhancement("Music")
+                add_implicit_signal("Music")
             
             # 4. Check Asset Feed Spec (Advantage+ Creative)
             if asset_feed:
@@ -515,24 +523,25 @@ class MetaClient:
                 # or check if specific assets are provided that trigger them.
                 
                 if 'AUTOMATIC_FORMAT' in ad_formats:
-                    # AUTOMATIC_FORMAT implies the Advantage+ system is conducting optimization.
-                    # Without granular flags from the API, we label it generally.
-                    if not active_enhancements:
-                        add_enhancement("Advantage+ Creative")
+                    add_implicit_signal("Advantage+ Creative")
                 
                 # Check Optimization Type specifically (can coexist with Automatic Format)
                 if opt_type == 'PLACEMENT':
-                    add_enhancement("Flex Media") # Placement optimization = Flex Media / PAC
-                else:
-                    if not active_enhancements:
-                         add_enhancement("Dynamic / Asset Feed")
+                    add_implicit_signal("Flex Media")
 
-            if not active_enhancements:
-                # Fallback: check outdated standard switch if no spec found
-                if dof_spec and not features_spec:
-                     add_enhancement("Advantage+ (Legacy)")
-            
-            enhancements_str = ", ".join(active_enhancements) if active_enhancements else "None"
+            # Classification rules for QA:
+            # - On: any explicit OPT_IN feature.
+            # - Off: feature spec exists and all returned features are explicitly OPT_OUT.
+            # - Possibly On (Implicit): no explicit feature spec, but dynamic/placement signals exist.
+            # - Unknown: no explicit or implicit signal.
+            if explicit_opt_in_enhancements:
+                enhancements_str = f"On: {', '.join(explicit_opt_in_enhancements)}"
+            elif features_spec and explicit_opt_out_count > 0:
+                enhancements_str = "Off (Explicitly OPT_OUT)"
+            elif implicit_enhancement_signals:
+                enhancements_str = f"Possibly On (Implicit): {', '.join(implicit_enhancement_signals)}"
+            else:
+                enhancements_str = "Unknown"
 
             return {
                 "headline": headline,
