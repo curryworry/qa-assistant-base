@@ -1,1 +1,131 @@
-# qa-assistant
+# Meta Ads QA Assistant
+
+A lightweight QA tool for **Meta (Facebook/Instagram) ad campaigns**.
+
+Enter a **Campaign ID** in the web UI and get a structured report of:
+- **Campaign-level** settings (objective, buying type, budgets, bid strategy)
+- **Ad Set-level** settings (dates, optimization goal, targeting, placements)
+- **Ad-level / Creative** details (identity, text, destination URL, pixel ID, “Advantage+” enhancements)
+
+This repo is a **monorepo**:
+- `backend/`: Flask API that talks to the Meta Marketing API and normalizes data
+- `frontend/`: React (Vite) single-page UI that displays the report
+
+## Requirements
+
+- Python 3.x
+- Node.js + npm
+- A Meta Marketing API setup with:
+  - `ACCESS_TOKEN`
+  - `META_APP_ID`
+  - `META_APP_SECRET`
+
+See `QA_REQUIREMENTS.md` for the original QA checklist and `META_API_GUIDE.md` for API notes/edge cases.
+
+## Quick start (local)
+
+### 1) Backend
+
+```bash
+cd backend
+pip install -r requirements.txt
+python app.py
+```
+
+The backend runs on `http://127.0.0.1:5001` by default.
+
+#### Backend env vars
+
+Provide these env vars (the backend uses `python-dotenv` to load them):
+- `ACCESS_TOKEN`
+- `META_APP_ID`
+- `META_APP_SECRET`
+
+You can set them in your shell, or in a local dotenv file (see `backend/.env`).
+
+### 2) Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The frontend reads `VITE_API_URL` (see `frontend/.env.development`). If unset, it defaults to `http://127.0.0.1:5001`.
+
+## API
+
+The backend is intentionally small and exposes two endpoints:
+
+- `GET /api/health`
+  - Returns: `{ "status": "healthy", "message": "Backend is running" }`
+- `GET /api/report/<campaign_id>`
+  - Returns a normalized QA report:
+    ```json
+    {
+      "campaign": {
+        "id": "…",
+        "name": "…",
+        "objective": "…",
+        "buying_type": "…",
+        "budget_type": "Daily|Lifetime|Unknown",
+        "budget_amount": "…",
+        "bid_strategy": "…"
+      },
+      "ad_sets": [
+        {
+          "id": "…",
+          "name": "…",
+          "conversion_location": "…",
+          "performance_goal": "…",
+          "start_date": "…",
+          "end_date": "…",
+          "ad_schedule": "…",
+          "geo_targeting": "…",
+          "interest_targeting": [],
+          "age_targeting": "…",
+          "gender_targeting": "…",
+          "targeted_placements": []
+        }
+      ],
+      "ads": [
+        {
+          "id": "…",
+          "name": "…",
+          "ad_set_id": "…",
+          "pixel_id": "…",
+          "headline": "…",
+          "primary_text": "…",
+          "description": "…",
+          "website_url": "…",
+          "display_link": "…",
+          "call_to_action": "…",
+          "image_url": "…",
+          "page_name": "…",
+          "instagram_handle": "…",
+          "enhancements": "…"
+        }
+      ]
+    }
+    ```
+
+## Deployment
+
+See `DEPLOYMENT.md` for the recommended free deployment setup:
+- **Render** for the Flask backend (start command: `gunicorn app:app`)
+- **Vercel** for the Vite frontend
+
+## Debug scripts
+
+There are a few local scripts at repo root (`debug_ad.py`, `debug_ad_deep.py`, `debug_standard.py`) used to probe Meta creative/enhancement fields during development.
+
+## Notes / troubleshooting
+
+- If the backend responds with `Meta Client not initialized`, confirm your Meta env vars are set and visible to the process.
+- Render free tier may spin down after inactivity; the first request can be slow.
+
+## Security
+
+Treat access tokens and app secrets as sensitive:
+- Do not commit real credentials.
+- Prefer `.env` files that are gitignored and/or environment variables in your hosting provider.

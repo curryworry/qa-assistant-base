@@ -401,22 +401,38 @@ class MetaClient:
                 
             # --- Enhancements / Features ---
             active_enhancements = []
+
+            def add_enhancement(label):
+                if label and label not in active_enhancements:
+                    active_enhancements.append(label)
             
             # Mapping based on Meta Docs
             FEATURE_MAPPING = {
-                'standard_enhancements': 'Standard Enhancements',
-                'image_touchups': 'Image Touchups',
+                'adapt_to_placement': 'Adapt To Placement',
+                'add_text_overlay': 'Add Dynamic Overlays',
+                'advantage_plus_creative': 'Advantage+ Creative',
+                'creative_stickers': 'Creative Stickers',
+                'description_automation': 'Description Automation',
                 'enhance_cta': 'Enhance CTA',
-                'pac_relaxation': 'Flex Media',
+                'image_animation': 'Image Animation',
+                'image_touchups': 'Visual Touch Ups',
+                'image_template': 'Image Templates (Overlays)',
                 'image_templates': 'Image Templates (Overlays)',
+                'image_background_gen': 'Gen AI Backgrounds',
+                'image_brightness_and_contrast': 'Brightness & Contrast',
+                'image_uncrop': 'Expand Image',
+                'inline_comment': 'Relevant Comments',
                 'media_type_automation': 'Dynamic Media',
                 'music': 'Music',
-                'video_auto_crop': 'Video Auto-Crop',
+                'music_generation': 'Music',
+                'pac_relaxation': 'Flex Media',
+                'product_extensions': 'Product Extensions',
+                'replace_media_text': 'Replace Media Text',
+                'reveal_details_over_time': 'Reveal Details Over Time',
+                'standard_enhancements': 'Standard Enhancements',
                 'text_optimizations': 'Text Optimizations',
                 'text_translation': 'Text Translation',
-                'image_brightness_and_contrast': 'Brightness & Contrast',
-                'image_background_gen': 'Gen AI Backgrounds',
-                'product_extensions': 'Product Extensions'
+                'video_auto_crop': 'Video Auto-Crop',
             }
             
             # 1. Check creative_features_spec (Inside degrees_of_freedom_spec)
@@ -425,21 +441,27 @@ class MetaClient:
             features_spec = dof_spec.get('creative_features_spec')
             
             if features_spec:
-                 for feature, details in features_spec.items():
-                     if isinstance(details, dict) and details.get('enroll_status') == 'OPT_IN':
-                         label = FEATURE_MAPPING.get(feature, feature.replace('_', ' ').title())
-                         active_enhancements.append(label)
+                for feature, details in features_spec.items():
+                    enroll_status = details.get('enroll_status') if hasattr(details, 'get') else None
+                    if enroll_status == 'OPT_IN':
+                        label = FEATURE_MAPPING.get(feature, feature.replace('_', ' ').title())
+                        add_enhancement(label)
             
             # 2. Check Dynamic Media (media_type_automation) in story data
-            # Check in photo_data or video_data
+            # Check in photo_data or video_data. The API can return either OPT_IN or opt_in.
             media_automation = (
                 photo_data.get('media_type_automation') or 
                 video_data.get('media_type_automation')
             )
-            if media_automation == 'opt_in':
-                 active_enhancements.append("Dynamic Media")
+            if isinstance(media_automation, str) and media_automation.upper() == 'OPT_IN':
+                 add_enhancement("Dynamic Media")
+
+            # 3. Music can be enabled via asset_feed_spec.audios
+            audios = asset_feed.get('audios') if hasattr(asset_feed, 'get') else None
+            if audios:
+                add_enhancement("Music")
             
-            # 3. Check Asset Feed Spec (Advantage+ Creative)
+            # 4. Check Asset Feed Spec (Advantage+ Creative)
             if asset_feed:
                 ad_formats = asset_feed.get('ad_formats', [])
                 opt_type = asset_feed.get('optimization_type')
@@ -452,19 +474,19 @@ class MetaClient:
                     # AUTOMATIC_FORMAT implies the Advantage+ system is conducting optimization.
                     # Without granular flags from the API, we label it generally.
                     if not active_enhancements:
-                        active_enhancements.append("Advantage+ Creative")
+                        add_enhancement("Advantage+ Creative")
                 
                 # Check Optimization Type specifically (can coexist with Automatic Format)
                 if opt_type == 'PLACEMENT':
-                    active_enhancements.append("Flex Media") # Placement optimization = Flex Media / PAC
+                    add_enhancement("Flex Media") # Placement optimization = Flex Media / PAC
                 else:
                     if not active_enhancements:
-                         active_enhancements.append("Dynamic / Asset Feed")
+                         add_enhancement("Dynamic / Asset Feed")
 
             if not active_enhancements:
                 # Fallback: check outdated standard switch if no spec found
                 if dof_spec and not features_spec:
-                     active_enhancements.append("Advantage+ (Legacy)")
+                     add_enhancement("Advantage+ (Legacy)")
             
             enhancements_str = ", ".join(active_enhancements) if active_enhancements else "None"
 
