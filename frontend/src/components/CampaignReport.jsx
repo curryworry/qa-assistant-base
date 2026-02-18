@@ -1,337 +1,291 @@
-import React, { useMemo, useState } from 'react';
+import { useMemo } from 'react'
 
-const RENDER_REFERENCE_MS = Date.now();
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Separator } from '@/components/ui/separator'
+
+const RENDER_REFERENCE_MS = Date.now()
 
 const formatText = (value, fallback = 'N/A') => {
-  if (value === null || value === undefined || value === '') return fallback;
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return JSON.stringify(value, null, 2);
-};
-
-const formatAddons = (ad) => {
-  if (!ad.browser_addons_enabled) return 'None';
-  if (Array.isArray(ad.browser_addons) && ad.browser_addons.length) {
-    return ad.browser_addons.join(', ');
-  }
-  return 'Enabled';
-};
+  if (value === null || value === undefined || value === '') return fallback
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return JSON.stringify(value, null, 2)
+}
 
 const normalizeStatus = (status) => {
-  const value = (status || 'UNKNOWN').toString().toUpperCase();
-  const activeStatuses = new Set(['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW']);
-  const pausedStatuses = new Set(['PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED']);
+  const value = (status || 'UNKNOWN').toString().toUpperCase()
 
-  if (activeStatuses.has(value)) return { label: value.replaceAll('_', ' '), tone: 'active' };
-  if (pausedStatuses.has(value)) return { label: value.replaceAll('_', ' '), tone: 'paused' };
-  if (value === 'DELETED' || value === 'ARCHIVED') return { label: value, tone: 'inactive' };
-  return { label: value.replaceAll('_', ' '), tone: 'neutral' };
-};
+  if (['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW'].includes(value)) {
+    return { label: value.replaceAll('_', ' '), tone: 'active' }
+  }
+
+  if (['PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED'].includes(value)) {
+    return { label: value.replaceAll('_', ' '), tone: 'paused' }
+  }
+
+  if (['DELETED', 'ARCHIVED'].includes(value)) {
+    return { label: value, tone: 'inactive' }
+  }
+
+  return { label: value.replaceAll('_', ' '), tone: 'neutral' }
+}
 
 const isFutureDate = (dateValue, referenceMs = RENDER_REFERENCE_MS) => {
-  if (!dateValue) return false;
-  const parsed = Date.parse(dateValue);
-  if (Number.isNaN(parsed)) return false;
-  return parsed > referenceMs;
-};
+  if (!dateValue) return false
+  const parsed = Date.parse(dateValue)
+  if (Number.isNaN(parsed)) return false
+  return parsed > referenceMs
+}
 
-const CampaignReport = ({ data }) => {
-  const [expandedAdSets, setExpandedAdSets] = useState(new Set());
-  const [activeTab, setActiveTab] = useState('combined');
-  const campaign = data?.campaign;
-  const ad_sets = data?.ad_sets || [];
-  const ads = data?.ads;
+const badgeVariant = (tone) => {
+  if (tone === 'active') return 'success'
+  if (tone === 'paused') return 'warning'
+  if (tone === 'inactive') return 'destructive'
+  return 'secondary'
+}
 
-  const adsByAdSetId = useMemo(() => {
-    const adList = Array.isArray(ads) ? ads : [];
-    return adList.reduce((acc, ad) => {
-      const key = ad.ad_set_id || '__unassigned__';
-      if (!acc[key]) acc[key] = [];
-      acc[key].push(ad);
-      return acc;
-    }, {});
-  }, [ads]);
+const adSetRows = [
+  { label: 'ID', key: 'id' },
+  { label: 'Conversion', key: 'conversion_location' },
+  { label: 'Goal', key: 'performance_goal' },
+  { label: 'Start Date', key: 'start_date' },
+  { label: 'End Date', key: 'end_date', fallback: 'Ongoing' },
+  { label: 'Ad Schedule', key: 'ad_schedule' },
+  { label: 'Age', key: 'age_targeting' },
+  { label: 'Gender', key: 'gender_targeting' },
+  { label: 'Locations', key: 'geo_targeting', fallback: 'Default' },
+  { label: 'Interests', key: 'interest_targeting', fallback: 'None / Broad' },
+  { label: 'Placements', key: 'targeted_placements' },
+]
 
-  if (!data) return null;
+const SummaryCell = ({ label, value }) => (
+  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+    <p className="mt-1 text-base font-semibold text-slate-900">{formatText(value)}</p>
+  </div>
+)
 
-  const toggleAdSet = (adSetId) => {
-    setExpandedAdSets((prev) => {
-      const next = new Set(prev);
-      if (next.has(adSetId)) next.delete(adSetId);
-      else next.add(adSetId);
-      return next;
-    });
-  };
-
-  const adSetRows = [
-    { label: 'ID', key: 'id' },
-    { label: 'Status', key: 'status' },
-    { label: 'Conversion', key: 'conversion_location' },
-    { label: 'Goal', key: 'performance_goal' },
-    { label: 'Start Date', key: 'start_date' },
-    { label: 'End Date', key: 'end_date', fallback: 'Ongoing' },
-    { label: 'Ad Schedule', key: 'ad_schedule' },
-    { label: 'Age', key: 'age_targeting' },
-    { label: 'Gender', key: 'gender_targeting' },
-    { label: 'Locations', key: 'geo_targeting', fallback: 'Default', scrollable: true },
-    { label: 'Interests', key: 'interest_targeting', fallback: 'None / Broad' },
-    { label: 'Placements', key: 'targeted_placements' },
-  ];
-
-  const renderAdCard = (ad) => (
-    <div key={ad.id} className="ad-card">
-      <h5 className="ad-card-title">{formatText(ad.name, 'Untitled ad')}</h5>
-
-      <div className="ad-content">
-        {ad.video_url ? (
-          <video
-            className="ad-preview ad-preview-video"
-            controls
-            preload="metadata"
-            src={ad.video_url}
-            poster={ad.video_thumbnail_url || ad.image_url || undefined}
-          />
-        ) : ad.image_url ? (
-          <img src={ad.image_url} alt="Ad creative" className="ad-preview" />
-        ) : ad.video_thumbnail_url ? (
-          <div className="ad-preview ad-preview-fallback">
-            <span>Video creative</span>
-          </div>
-        ) : null}
-        <div className="ad-details-grid">
-          <div><strong>ID:</strong> {formatText(ad.id)}</div>
-          <div><strong>Ad Set ID:</strong> {formatText(ad.ad_set_id)}</div>
-          <div>
-            <strong>Identity:</strong> Page: {formatText(ad.page_name)}, IG: {formatText(ad.instagram_handle)}
-          </div>
-          <div><strong>Pixel ID:</strong> {formatText(ad.pixel_id)}</div>
-          <div><strong>Enhancements:</strong> {formatText(ad.enhancements)}</div>
-          <div><strong>Browser Add-ons:</strong> {formatAddons(ad)}</div>
-          {ad.browser_addons_details?.call && (
-            <div>
-              <strong>Call Add-on:</strong>{' '}
-              {formatText(ad.browser_addons_details.call.destination_type, 'Unknown')}
-              {ad.browser_addons_details.call.phone_number
-                ? ` (${ad.browser_addons_details.call.phone_number})`
-                : ''}
+const AdCard = ({ ad }) => {
+  return (
+    <Card className="border-slate-200 bg-white">
+      <CardHeader className="pb-4">
+        <CardTitle className="text-2xl">{formatText(ad.name, 'Untitled ad')}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
+          {ad.video_url ? (
+            <video
+              className="max-h-[420px] w-full rounded-lg border border-slate-200 bg-black object-cover"
+              controls
+              preload="metadata"
+              src={ad.video_url}
+              poster={ad.video_thumbnail_url || ad.image_url || undefined}
+            />
+          ) : ad.image_url ? (
+            <img src={ad.image_url} alt="Ad creative" className="max-h-[420px] w-full rounded-lg border border-slate-200 object-cover" />
+          ) : (
+            <div className="grid min-h-[240px] place-items-center rounded-lg border border-dashed border-slate-300 bg-slate-50 text-sm font-medium text-slate-500">
+              Preview unavailable
             </div>
           )}
-          <div className="divider" />
-          <div><strong>Headline:</strong> {formatText(ad.headline)}</div>
-          <div><strong>Primary Text:</strong> {formatText(ad.primary_text)}</div>
-          <div><strong>Description:</strong> {formatText(ad.description)}</div>
-          <div><strong>CTA:</strong> {formatText(ad.call_to_action)}</div>
-          <div>
-            <strong>Link:</strong>{' '}
-            {ad.website_url ? (
-              <a href={ad.website_url} target="_blank" rel="noreferrer">
-                {ad.website_url}
-              </a>
-            ) : (
-              'N/A'
-            )}
-          </div>
-          <div>
-            <strong>Video:</strong>{' '}
-            {ad.video_url || ad.video_permalink_url ? (
-              <span className="video-links">
-                {ad.video_url ? (
-                  <a href={ad.video_url} target="_blank" rel="noreferrer">Play video</a>
-                ) : null}
-                {ad.video_url && ad.video_permalink_url ? ' | ' : null}
-                {ad.video_permalink_url ? (
-                  <a href={ad.video_permalink_url} target="_blank" rel="noreferrer">Open on Meta</a>
-                ) : null}
-              </span>
-            ) : (
-              'Preview unavailable (source not provided by API)'
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
 
-  const renderAdSetPanel = (adSet, includeAds) => {
-    const isExpanded = expandedAdSets.has(adSet.id);
-    const adSetAds = adsByAdSetId[adSet.id] || [];
-
-    const adSetStatus = normalizeStatus(adSet.status);
-    const derivedAdSetStatus =
-      adSetStatus.tone === 'active' && isFutureDate(adSet.start_time_raw)
-        ? { label: 'SCHEDULED', tone: 'scheduled' }
-        : adSetStatus;
-
-    return (
-      <article key={adSet.id} className="panel ad-set-panel">
-        <div className="accordion-head">
-          <div>
-            <h4 className="ad-set-name">{formatText(adSet.name)}</h4>
-            <p className={`status-line status-${derivedAdSetStatus.tone}`}>
-              {derivedAdSetStatus.label} ad set
+          <div className="space-y-2 text-sm leading-6 text-slate-700">
+            <p><span className="font-semibold text-slate-900">ID:</span> {formatText(ad.id)}</p>
+            <p><span className="font-semibold text-slate-900">Ad Set ID:</span> {formatText(ad.ad_set_id)}</p>
+            <p><span className="font-semibold text-slate-900">Identity:</span> Page {formatText(ad.page_name)}, IG {formatText(ad.instagram_handle)}</p>
+            <Separator className="my-3" />
+            <p><span className="font-semibold text-slate-900">Headline:</span> {formatText(ad.headline)}</p>
+            <p><span className="font-semibold text-slate-900">Primary Text:</span> {formatText(ad.primary_text)}</p>
+            <p><span className="font-semibold text-slate-900">Description:</span> {formatText(ad.description)}</p>
+            <p><span className="font-semibold text-slate-900">CTA:</span> {formatText(ad.call_to_action)}</p>
+            <p>
+              <span className="font-semibold text-slate-900">Link:</span>{' '}
+              {ad.website_url ? (
+                <a className="text-blue-600 hover:text-blue-700 hover:underline" href={ad.website_url} target="_blank" rel="noreferrer">
+                  {ad.website_url}
+                </a>
+              ) : (
+                'N/A'
+              )}
             </p>
           </div>
-          {includeAds && (
-            <button
-              type="button"
-              className="accordion-toggle"
-              onClick={() => toggleAdSet(adSet.id)}
-              aria-expanded={isExpanded}
-            >
-              {isExpanded ? 'Hide ads' : `Show ads (${adSetAds.length})`}
-            </button>
-          )}
         </div>
+      </CardContent>
+    </Card>
+  )
+}
 
-        <div className="ad-set-details-grid">
-          {adSetRows.map(({ label, key, fallback, scrollable }) => (
-            <div key={`${adSet.id}-${key}`} className="detail-block">
-              <div className="detail-label">{label}</div>
-              <pre className={`detail-value ${scrollable ? 'detail-value-scroll' : ''}`}>
-                {formatText(adSet[key], fallback)}
-              </pre>
-            </div>
-          ))}
-        </div>
+const AdSetCard = ({ adSet, adSetAds = [], showAds }) => {
+  const adSetStatus = normalizeStatus(adSet.status)
+  const displayStatus =
+    adSetStatus.tone === 'active' && isFutureDate(adSet.start_time_raw)
+      ? { label: 'SCHEDULED', tone: 'neutral' }
+      : adSetStatus
 
-        {includeAds && isExpanded && (
-          <div className="nested-ads-wrap">
-            {adSetAds.length === 0 ? (
-              <div className="empty-state">No ads linked to this ad set.</div>
-            ) : (
-              adSetAds.map((ad) => renderAdCard(ad))
-            )}
+  if (!showAds) {
+    return (
+      <Card className="border-slate-200 bg-white">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <CardTitle className="text-3xl">{formatText(adSet.name)}</CardTitle>
+            <Badge variant={badgeVariant(displayStatus.tone)}>{displayStatus.label}</Badge>
           </div>
-        )}
-      </article>
-    );
-  };
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-0 overflow-hidden rounded-lg border border-slate-200 sm:grid-cols-2">
+            {adSetRows.map(({ label, key, fallback }) => (
+              <div key={`${adSet.id}-${key}`} className="border-b border-r border-slate-200 bg-white p-3 even:border-r-0 sm:even:border-r">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-base font-medium text-slate-900">{formatText(adSet[key], fallback)}</p>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+    )
+  }
 
   return (
-    <div className="report-container">
-      <section className="section">
-        <div className="view-tabs" role="tablist" aria-label="Report views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'combined'}
-            className={`tab-button ${activeTab === 'combined' ? 'tab-active' : ''}`}
-            onClick={() => setActiveTab('combined')}
-          >
-            Combined view
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'adsets'}
-            className={`tab-button ${activeTab === 'adsets' ? 'tab-active' : ''}`}
-            onClick={() => setActiveTab('adsets')}
-          >
-            Ad set view
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'ads'}
-            className={`tab-button ${activeTab === 'ads' ? 'tab-active' : ''}`}
-            onClick={() => setActiveTab('ads')}
-          >
-            Ad view
-          </button>
-        </div>
-      </section>
-
-      {activeTab === 'combined' && (
-        <>
-          {(() => {
-            const campaignStatus = normalizeStatus(campaign?.status);
-            const candidateStarts = [
-              campaign?.start_time_raw,
-              ...ad_sets.map((adSet) => adSet.start_time_raw),
-            ].filter(Boolean);
-            const earliestStartMs = candidateStarts
-              .map((value) => Date.parse(value))
-              .filter((value) => !Number.isNaN(value))
-              .sort((a, b) => a - b)[0];
-            const isScheduled =
-              campaignStatus.tone === 'active' &&
-              typeof earliestStartMs === 'number' &&
-              earliestStartMs > RENDER_REFERENCE_MS;
-            const displayCampaignStatus = isScheduled
-              ? { label: 'SCHEDULED', tone: 'scheduled' }
-              : campaignStatus;
-
-            return (
-              <section className="section">
-                <div className="panel panel-campaign">
-                  <div>
-                    <h3 className="panel-title">{formatText(campaign?.name, 'Campaign')}</h3>
-                    <p className={`status-line status-${displayCampaignStatus.tone}`}>
-                      {displayCampaignStatus.label} campaign
-                    </p>
-
-                    <div className="summary-grid">
-                      <div className="summary-item">
-                        <div className="summary-label">Buying Type</div>
-                        <div className="summary-value">{formatText(campaign?.buying_type)}</div>
-                      </div>
-                      <div className="summary-item">
-                        <div className="summary-label">Objective</div>
-                        <div className="summary-value">{formatText(campaign?.objective)}</div>
-                      </div>
-                      <div className="summary-item">
-                        <div className="summary-label">Budget</div>
-                        <div className="summary-value">
-                          {formatText(campaign?.budget_type)} ({formatText(campaign?.budget_amount)})
-                        </div>
-                      </div>
-                      <div className="summary-item">
-                        <div className="summary-label">Bid Strategy</div>
-                        <div className="summary-value">{formatText(campaign?.bid_strategy)}</div>
-                      </div>
-                    </div>
-                  </div>
+    <Card className="border-slate-200 bg-white">
+      <CardContent className="pt-4">
+        <Accordion type="single" collapsible>
+          <AccordionItem value={adSet.id} className="border-none">
+            <AccordionTrigger className="py-2 hover:no-underline">
+              <div className="text-left">
+                <h4 className="text-3xl font-bold leading-tight text-slate-900">{formatText(adSet.name)}</h4>
+                <div className="mt-1 flex items-center gap-2">
+                  <span className="text-sm text-slate-600">Status:</span>
+                  <Badge variant={badgeVariant(displayStatus.tone)}>{displayStatus.label}</Badge>
+                  <Badge variant="outline">{adSetAds.length} ads</Badge>
                 </div>
-              </section>
-            );
-          })()}
+              </div>
+            </AccordionTrigger>
+            <AccordionContent className="space-y-4 pt-2">
+              <div className="grid gap-0 overflow-hidden rounded-lg border border-slate-200 sm:grid-cols-2">
+                {adSetRows.map(({ label, key, fallback }) => (
+                  <div key={`${adSet.id}-${key}`} className="border-b border-r border-slate-200 bg-white p-3 even:border-r-0 sm:even:border-r">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-base font-medium text-slate-900">{formatText(adSet[key], fallback)}</p>
+                  </div>
+                ))}
+              </div>
 
-          <section className="section">
-            <h3 className="section-title">Ad sets ({ad_sets.length})</h3>
-            {ad_sets.map((adSet) => renderAdSetPanel(adSet, true))}
-            {adsByAdSetId.__unassigned__?.length ? (
-              <article className="panel ad-set-panel">
-                <h4 className="ad-set-name">Unassigned ads ({adsByAdSetId.__unassigned__.length})</h4>
-                <p className="status-line status-neutral">UNKNOWN ads</p>
-              </article>
-            ) : null}
-          </section>
-        </>
-      )}
+              {adSetAds.length ? (
+                <div className="space-y-3">
+                  {adSetAds.map((ad) => (
+                    <AdCard key={ad.id} ad={ad} />
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-sm text-slate-600">
+                  No ads linked to this ad set.
+                </div>
+              )}
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      </CardContent>
+    </Card>
+  )
+}
 
-      {activeTab === 'adsets' && (
-        <section className="section">
-          <h3 className="section-title">Ad sets ({ad_sets.length})</h3>
-          {ad_sets.length === 0 ? (
-            <div className="panel empty-state">No ad sets returned for this campaign.</div>
+function CampaignReport({ data, view = 'combined' }) {
+  const campaign = data?.campaign
+  const adSets = data?.ad_sets || []
+  const ads = Array.isArray(data?.ads) ? data.ads : []
+
+  const adsByAdSetId = useMemo(() => {
+    return ads.reduce((acc, ad) => {
+      const key = ad.ad_set_id || '__unassigned__'
+      if (!acc[key]) acc[key] = []
+      acc[key].push(ad)
+      return acc
+    }, {})
+  }, [ads])
+
+  if (!data) {
+    return (
+      <Card className="border-dashed border-slate-300 bg-white/70">
+        <CardContent className="py-12 text-center text-slate-600">
+          Enter a campaign or ad set ID to generate a report.
+        </CardContent>
+      </Card>
+    )
+  }
+
+  const campaignStatus = normalizeStatus(campaign?.status)
+  const candidateStarts = [campaign?.start_time_raw, ...adSets.map((adSet) => adSet.start_time_raw)].filter(Boolean)
+  const earliestStartMs = candidateStarts
+    .map((value) => Date.parse(value))
+    .filter((value) => !Number.isNaN(value))
+    .sort((a, b) => a - b)[0]
+
+  const displayCampaignStatus =
+    campaignStatus.tone === 'active' && typeof earliestStartMs === 'number' && earliestStartMs > RENDER_REFERENCE_MS
+      ? { label: 'SCHEDULED', tone: 'neutral' }
+      : campaignStatus
+
+  const showCampaign = ['combined', 'reports'].includes(view)
+  const showAdSets = ['combined', 'adsets', 'reports'].includes(view)
+  const showAds = ['combined', 'ads', 'reports'].includes(view)
+
+  return (
+    <div className="space-y-4 pb-6">
+      {showCampaign ? (
+        <Card className="border-slate-200 bg-white">
+          <CardHeader className="pb-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <CardTitle className="text-4xl">{formatText(campaign?.name, 'Campaign')}</CardTitle>
+              <Badge variant={badgeVariant(displayCampaignStatus.tone)}>{displayCampaignStatus.label} campaign</Badge>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <SummaryCell label="Buying Type" value={campaign?.buying_type} />
+              <SummaryCell label="Objective" value={campaign?.objective} />
+              <SummaryCell label="Budget" value={`${formatText(campaign?.budget_type)} (${formatText(campaign?.budget_amount)})`} />
+              <SummaryCell label="Bid Strategy" value={campaign?.bid_strategy} />
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {showAdSets ? (
+        <section className="space-y-3">
+          <h3 className="text-4xl font-bold tracking-tight text-slate-900">Ad sets ({adSets.length})</h3>
+          {adSets.length === 0 ? (
+            <Card className="border-slate-200 bg-white">
+              <CardContent className="py-6 text-sm text-slate-600">No ad sets returned for this campaign.</CardContent>
+            </Card>
           ) : (
-            ad_sets.map((adSet) => renderAdSetPanel(adSet, false))
+            adSets.map((adSet) => (
+              <AdSetCard
+                key={adSet.id}
+                adSet={adSet}
+                adSetAds={adsByAdSetId[adSet.id] || []}
+                showAds={view === 'combined' || view === 'reports'}
+              />
+            ))
           )}
         </section>
-      )}
+      ) : null}
 
-      {activeTab === 'ads' && (
-        <section className="section">
-          <h3 className="section-title">Ads ({Array.isArray(ads) ? ads.length : 0})</h3>
-          {!Array.isArray(ads) || ads.length === 0 ? (
-            <div className="panel empty-state">No ads returned for this campaign.</div>
+      {showAds && view === 'ads' ? (
+        <section className="space-y-3">
+          <h3 className="text-4xl font-bold tracking-tight text-slate-900">Ads ({ads.length})</h3>
+          {ads.length === 0 ? (
+            <Card className="border-slate-200 bg-white">
+              <CardContent className="py-6 text-sm text-slate-600">No ads returned for this campaign.</CardContent>
+            </Card>
           ) : (
-            ads.map((ad) => renderAdCard(ad))
+            ads.map((ad) => <AdCard key={ad.id} ad={ad} />)
           )}
         </section>
-      )}
+      ) : null}
     </div>
-  );
-};
+  )
+}
 
-export default CampaignReport;
+export default CampaignReport
