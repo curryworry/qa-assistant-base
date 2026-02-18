@@ -2,8 +2,10 @@ from facebook_business.api import FacebookAdsApi
 from facebook_business.adobjects.campaign import Campaign
 from facebook_business.adobjects.adset import AdSet
 from facebook_business.adobjects.ad import Ad
+from facebook_business.adobjects.advideo import AdVideo
 from facebook_business.adobjects.page import Page
 import os
+from urllib.parse import parse_qs, unquote, urlparse
 
 class MetaClient:
     def __init__(self, access_token=None, app_id=None, app_secret=None):
@@ -67,6 +69,21 @@ class MetaClient:
             return dt.strftime('%b %d %Y, %I:%M %p (GMT %z)')
         except ValueError:
             return date_str
+
+    def _normalize_image_url(self, image_url):
+        if not image_url or not isinstance(image_url, str):
+            return image_url
+        try:
+            parsed = urlparse(image_url)
+            query = parse_qs(parsed.query)
+            # Some carousel previews come back as wrapped 64x64 external URLs.
+            # If a direct inner URL is present, prefer it for better fidelity.
+            wrapped = query.get('url')
+            if wrapped and wrapped[0]:
+                return unquote(wrapped[0])
+        except Exception:
+            pass
+        return image_url
 
     def _format_location(self, geo_targeting):
         if not geo_targeting:
@@ -376,6 +393,10 @@ class MetaClient:
             display_link = None
             call_to_action = None
             image_url = None
+            video_id = None
+            video_url = None
+            video_permalink_url = None
+            video_thumbnail_url = None
             
             # Try Standard (Object Story Spec) first
             if link_data or video_data or photo_data:
@@ -386,6 +407,7 @@ class MetaClient:
                 display_link = link_data.get('display_url')
                 call_to_action = creative.get('call_to_action_type') or link_data.get('call_to_action', {}).get('type')
                 image_url = creative.get('image_url') or link_data.get('picture') or creative.get('thumbnail_url')
+                video_id = creative.get('video_id') or video_data.get('video_id')
 
             # Try Asset Feed (Dynamic / Advantage+) if standard failed or to supplement
             if not headline and asset_feed:
@@ -412,6 +434,16 @@ class MetaClient:
                 # CTA
                 ctas = asset_feed.get('call_to_action_types', [])
                 if ctas: call_to_action = ctas[0]
+
+                # Asset feeds may include video ids on the "videos" list.
+                videos = asset_feed.get('videos', [])
+                if not video_id and videos:
+                    video_id = videos[0].get('video_id')
+
+            if video_id:
+                video_url, video_permalink_url, video_thumbnail_url = self._get_video_links(video_id)
+
+            image_url = self._normalize_image_url(image_url) or video_thumbnail_url
                 
             # --- Browser Add-ons ---
             browser_addons = []
@@ -565,6 +597,10 @@ class MetaClient:
                 "display_link": display_link,
                 "call_to_action": call_to_action,
                 "image_url": image_url,
+                "video_id": video_id,
+                "video_url": video_url,
+                "video_permalink_url": video_permalink_url,
+                "video_thumbnail_url": video_thumbnail_url,
                 "page_name": page_name,
                 "instagram_handle": instagram_handle,
                 "enhancements": enhancements_str,
@@ -575,3 +611,21 @@ class MetaClient:
         except Exception as e:
             print(f"Error fetching looking up creative {creative_id}: {e}")
             return {}
+
+    def _get_video_links(self, video_id):
+        try:
+            video = AdVideo(video_id).api_get(fields=['source', 'permalink_url', 'thumbnails'])
+            permalink = video.get('permalink_url')
+            if permalink and isinstance(permalink, str) and permalink.startswith('/'):
+                permalink = f"https://www.facebook.com{permalink}"
+
+            thumbnail_url = None
+            thumbnails = video.get('thumbnails', {}).get('data', [])
+            if thumbnails:
+                preferred = next((thumb for thumb in thumbnails if thumb.get('is_preferred')), None)
+                thumbnail_url = (preferred or thumbnails[0]).get('uri')
+
+            return video.get('source'), permalink, thumbnail_url
+        except Exception as e:
+            print(f"Error fetching video links for {video_id}: {e}")
+            return None, None, None

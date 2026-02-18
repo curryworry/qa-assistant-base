@@ -83,9 +83,21 @@ const CampaignReport = ({ data }) => {
       <h5 className="ad-card-title">{formatText(ad.name, 'Untitled ad')}</h5>
 
       <div className="ad-content">
-        {ad.image_url && (
+        {ad.video_url ? (
+          <video
+            className="ad-preview ad-preview-video"
+            controls
+            preload="metadata"
+            src={ad.video_url}
+            poster={ad.video_thumbnail_url || ad.image_url || undefined}
+          />
+        ) : ad.image_url ? (
           <img src={ad.image_url} alt="Ad creative" className="ad-preview" />
-        )}
+        ) : ad.video_thumbnail_url ? (
+          <div className="ad-preview ad-preview-fallback">
+            <span>Video creative</span>
+          </div>
+        ) : null}
         <div className="ad-details-grid">
           <div><strong>ID:</strong> {formatText(ad.id)}</div>
           <div><strong>Ad Set ID:</strong> {formatText(ad.ad_set_id)}</div>
@@ -117,6 +129,22 @@ const CampaignReport = ({ data }) => {
               </a>
             ) : (
               'N/A'
+            )}
+          </div>
+          <div>
+            <strong>Video:</strong>{' '}
+            {ad.video_url || ad.video_permalink_url ? (
+              <span className="video-links">
+                {ad.video_url ? (
+                  <a href={ad.video_url} target="_blank" rel="noreferrer">Play video</a>
+                ) : null}
+                {ad.video_url && ad.video_permalink_url ? ' | ' : null}
+                {ad.video_permalink_url ? (
+                  <a href={ad.video_permalink_url} target="_blank" rel="noreferrer">Open on Meta</a>
+                ) : null}
+              </span>
+            ) : (
+              'Preview unavailable (source not provided by API)'
             )}
           </div>
         </div>

@@ -296,6 +296,19 @@ button:disabled {
   border: 1px solid #cfd1d7;
 }
 
+.ad-preview-video {
+  background: #000;
+}
+
+.ad-preview-fallback {
+  min-height: 220px;
+  display: grid;
+  place-items: center;
+  background: #e5e7ec;
+  color: #525660;
+  font-weight: 700;
+}
+
 .ad-details-grid {
   display: grid;
   gap: 7px;
@@ -303,6 +316,10 @@ button:disabled {
 }
 
 .ad-details-grid a {
+  color: #0b4a93;
+}
+
+.video-links a {
   color: #0b4a93;
 }
 
