@@ -19,6 +19,21 @@ class MetaClient:
             
         FacebookAdsApi.init(self.app_id, self.app_secret, self.access_token)
 
+    def _error_payload(self, e, context):
+        message = str(e)
+        lowered = message.lower()
+        code = "unknown_error"
+
+        if "user request limit reached" in lowered or '"code": 17' in lowered:
+            code = "rate_limited"
+        elif "permissions error" in lowered or "requires" in lowered:
+            code = "permission_error"
+
+        return {
+            "error": f"{context}: {message}",
+            "code": code,
+        }
+
     def get_campaign_details(self, campaign_id):
         fields = [
             Campaign.Field.id,
@@ -273,7 +288,7 @@ class MetaClient:
             return results
         except Exception as e:
             print(f"Error fetching ad sets for campaign {campaign_id}: {e}")
-            return []
+            return self._error_payload(e, "Failed to fetch ad sets")
 
     def get_ads(self, campaign_id):
         # Use strings for fields that might not be in the SDK constants
@@ -318,7 +333,7 @@ class MetaClient:
             return results
         except Exception as e:
             print(f"Error fetching ads for campaign {campaign_id}: {e}")
-            return []
+            return self._error_payload(e, "Failed to fetch ads")
 
     def _resolve_identity_name(self, object_id, type_hint='page'):
         if not object_id:

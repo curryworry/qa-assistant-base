@@ -14,8 +14,17 @@ const formatText = (value, fallback = 'N/A') => {
   return JSON.stringify(value, null, 2)
 }
 
+const formatAddons = (ad) => {
+  if (!ad.browser_addons_enabled) return 'None'
+  if (Array.isArray(ad.browser_addons) && ad.browser_addons.length) {
+    return ad.browser_addons.join(', ')
+  }
+  return 'Enabled'
+}
+
 const normalizeStatus = (status) => {
-  const value = (status || 'UNKNOWN').toString().toUpperCase()
+  if (!status) return null
+  const value = status.toString().toUpperCase()
 
   if (['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW'].includes(value)) {
     return { label: value.replaceAll('_', ' '), tone: 'active' }
@@ -95,6 +104,16 @@ const AdCard = ({ ad }) => {
             <p><span className="font-semibold text-slate-900">ID:</span> {formatText(ad.id)}</p>
             <p><span className="font-semibold text-slate-900">Ad Set ID:</span> {formatText(ad.ad_set_id)}</p>
             <p><span className="font-semibold text-slate-900">Identity:</span> Page {formatText(ad.page_name)}, IG {formatText(ad.instagram_handle)}</p>
+            <p><span className="font-semibold text-slate-900">Pixel ID:</span> {formatText(ad.pixel_id)}</p>
+            <p><span className="font-semibold text-slate-900">Enhancements:</span> {formatText(ad.enhancements)}</p>
+            <p><span className="font-semibold text-slate-900">Browser Add-ons:</span> {formatAddons(ad)}</p>
+            {ad.browser_addons_details?.call ? (
+              <p>
+                <span className="font-semibold text-slate-900">Call Add-on:</span>{' '}
+                {formatText(ad.browser_addons_details.call.destination_type, 'Unknown')}
+                {ad.browser_addons_details.call.phone_number ? ` (${ad.browser_addons_details.call.phone_number})` : ''}
+              </p>
+            ) : null}
             <Separator className="my-3" />
             <p><span className="font-semibold text-slate-900">Headline:</span> {formatText(ad.headline)}</p>
             <p><span className="font-semibold text-slate-900">Primary Text:</span> {formatText(ad.primary_text)}</p>
@@ -110,6 +129,31 @@ const AdCard = ({ ad }) => {
                 'N/A'
               )}
             </p>
+            <p>
+              <span className="font-semibold text-slate-900">Video:</span>{' '}
+              {ad.video_url || ad.video_permalink_url ? (
+                <>
+                  {ad.video_url ? (
+                    <a className="text-blue-600 hover:text-blue-700 hover:underline" href={ad.video_url} target="_blank" rel="noreferrer">
+                      Play video
+                    </a>
+                  ) : null}
+                  {ad.video_url && ad.video_permalink_url ? ' | ' : null}
+                  {ad.video_permalink_url ? (
+                    <a
+                      className="text-blue-600 hover:text-blue-700 hover:underline"
+                      href={ad.video_permalink_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open on Meta
+                    </a>
+                  ) : null}
+                </>
+              ) : (
+                'Preview unavailable (source not provided by API)'
+              )}
+            </p>
           </div>
         </div>
       </CardContent>
@@ -120,7 +164,7 @@ const AdCard = ({ ad }) => {
 const AdSetCard = ({ adSet, adSetAds = [], showAds }) => {
   const adSetStatus = normalizeStatus(adSet.status)
   const displayStatus =
-    adSetStatus.tone === 'active' && isFutureDate(adSet.start_time_raw)
+    adSetStatus?.tone === 'active' && isFutureDate(adSet.start_time_raw)
       ? { label: 'SCHEDULED', tone: 'neutral' }
       : adSetStatus
 
@@ -130,7 +174,7 @@ const AdSetCard = ({ adSet, adSetAds = [], showAds }) => {
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="text-3xl">{formatText(adSet.name)}</CardTitle>
-            <Badge variant={badgeVariant(displayStatus.tone)}>{displayStatus.label}</Badge>
+            {displayStatus ? <Badge variant={badgeVariant(displayStatus.tone)}>{displayStatus.label}</Badge> : null}
           </div>
         </CardHeader>
         <CardContent>
@@ -156,8 +200,12 @@ const AdSetCard = ({ adSet, adSetAds = [], showAds }) => {
               <div className="text-left">
                 <h4 className="text-3xl font-bold leading-tight text-slate-900">{formatText(adSet.name)}</h4>
                 <div className="mt-1 flex items-center gap-2">
-                  <span className="text-sm text-slate-600">Status:</span>
-                  <Badge variant={badgeVariant(displayStatus.tone)}>{displayStatus.label}</Badge>
+                  {displayStatus ? (
+                    <>
+                      <span className="text-sm text-slate-600">Status:</span>
+                      <Badge variant={badgeVariant(displayStatus.tone)}>{displayStatus.label}</Badge>
+                    </>
+                  ) : null}
                   <Badge variant="outline">{adSetAds.length} ads</Badge>
                 </div>
               </div>
@@ -195,6 +243,7 @@ function CampaignReport({ data, view = 'combined' }) {
   const campaign = data?.campaign
   const adSets = data?.ad_sets || []
   const ads = Array.isArray(data?.ads) ? data.ads : []
+  const warnings = data?.warnings || {}
 
   const adsByAdSetId = useMemo(() => {
     return ads.reduce((acc, ad) => {
@@ -204,6 +253,17 @@ function CampaignReport({ data, view = 'combined' }) {
       return acc
     }, {})
   }, [ads])
+
+  const inferredAdSets = useMemo(() => {
+    return Object.keys(adsByAdSetId)
+      .filter((key) => key !== '__unassigned__')
+      .map((id) => ({
+        id,
+        name: `Ad Set ${id}`,
+      }))
+  }, [adsByAdSetId])
+
+  const effectiveAdSets = adSets.length ? adSets : inferredAdSets
 
   if (!data) {
     return (
@@ -216,14 +276,14 @@ function CampaignReport({ data, view = 'combined' }) {
   }
 
   const campaignStatus = normalizeStatus(campaign?.status)
-  const candidateStarts = [campaign?.start_time_raw, ...adSets.map((adSet) => adSet.start_time_raw)].filter(Boolean)
+  const candidateStarts = [campaign?.start_time_raw, ...effectiveAdSets.map((adSet) => adSet.start_time_raw)].filter(Boolean)
   const earliestStartMs = candidateStarts
     .map((value) => Date.parse(value))
     .filter((value) => !Number.isNaN(value))
     .sort((a, b) => a - b)[0]
 
   const displayCampaignStatus =
-    campaignStatus.tone === 'active' && typeof earliestStartMs === 'number' && earliestStartMs > RENDER_REFERENCE_MS
+    campaignStatus?.tone === 'active' && typeof earliestStartMs === 'number' && earliestStartMs > RENDER_REFERENCE_MS
       ? { label: 'SCHEDULED', tone: 'neutral' }
       : campaignStatus
 
@@ -233,12 +293,22 @@ function CampaignReport({ data, view = 'combined' }) {
 
   return (
     <div className="space-y-4 pb-6">
+      {warnings.ad_sets?.error ? (
+        <Card className="border-amber-300 bg-amber-50">
+          <CardContent className="py-3 text-sm text-amber-900">
+            Ad set details are temporarily unavailable from Meta API. Showing ad-group fallback from returned ads.
+          </CardContent>
+        </Card>
+      ) : null}
+
       {showCampaign ? (
         <Card className="border-slate-200 bg-white">
           <CardHeader className="pb-4">
             <div className="flex flex-wrap items-center gap-3">
               <CardTitle className="text-4xl">{formatText(campaign?.name, 'Campaign')}</CardTitle>
-              <Badge variant={badgeVariant(displayCampaignStatus.tone)}>{displayCampaignStatus.label} campaign</Badge>
+              {displayCampaignStatus ? (
+                <Badge variant={badgeVariant(displayCampaignStatus.tone)}>{displayCampaignStatus.label} campaign</Badge>
+              ) : null}
             </div>
           </CardHeader>
           <CardContent>
@@ -254,13 +324,13 @@ function CampaignReport({ data, view = 'combined' }) {
 
       {showAdSets ? (
         <section className="space-y-3">
-          <h3 className="text-4xl font-bold tracking-tight text-slate-900">Ad sets ({adSets.length})</h3>
-          {adSets.length === 0 ? (
+          <h3 className="text-4xl font-bold tracking-tight text-slate-900">Ad sets ({effectiveAdSets.length})</h3>
+          {effectiveAdSets.length === 0 ? (
             <Card className="border-slate-200 bg-white">
               <CardContent className="py-6 text-sm text-slate-600">No ad sets returned for this campaign.</CardContent>
             </Card>
           ) : (
-            adSets.map((adSet) => (
+            effectiveAdSets.map((adSet) => (
               <AdSetCard
                 key={adSet.id}
                 adSet={adSet}

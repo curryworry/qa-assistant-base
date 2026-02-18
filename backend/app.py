@@ -36,12 +36,22 @@ def get_campaign_report(campaign_id):
         
     ad_sets = client.get_ad_sets(campaign_id)
     ads = client.get_ads(campaign_id)
+    warnings = {}
+
+    if isinstance(ad_sets, dict) and ad_sets.get("error"):
+        warnings["ad_sets"] = ad_sets
+        ad_sets = []
+
+    if isinstance(ads, dict) and ads.get("error"):
+        warnings["ads"] = ads
+        ads = []
     
     # Structure the response
     report = {
         "campaign": campaign_data,
         "ad_sets": ad_sets,
-        "ads": ads
+        "ads": ads,
+        "warnings": warnings,
     }
     
     return jsonify(report)
