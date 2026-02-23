@@ -1,7 +1,8 @@
-from facebook_business.api import FacebookAdsApi
+from facebook_business.api import FacebookAdsApi, FacebookAdsApiBatch
 from facebook_business.adobjects.campaign import Campaign
 from facebook_business.adobjects.adset import AdSet
 from facebook_business.adobjects.ad import Ad
+from facebook_business.adobjects.adcreative import AdCreative
 from facebook_business.adobjects.advideo import AdVideo
 from facebook_business.adobjects.page import Page
 import os
@@ -256,22 +257,22 @@ class MetaClient:
             'status',
             'effective_status',
         ]
-        
+
         try:
             campaign = Campaign(campaign_id)
             ad_sets = campaign.get_ad_sets(fields=fields)
             results = []
-            
+
             for ad_set in ad_sets:
                 # Ensure targeting is a dict if it exists, processing via export_all_data if it's an object
                 targeting_obj = ad_set.get('targeting')
                 targeting = targeting_obj.export_all_data() if hasattr(targeting_obj, 'export_all_data') else (targeting_obj or {})
-                
+
                 results.append({
                     "id": ad_set.get('id'),
                     "name": ad_set.get('name'),
                     "status": ad_set.get('effective_status') or ad_set.get('status'),
-                    "conversion_location": ad_set.get('destination_type'), 
+                    "conversion_location": ad_set.get('destination_type'),
                     "performance_goal": ad_set.get('optimization_goal'),
                     "start_date": self._format_date(ad_set.get('start_time')),
                     "end_date": self._format_date(ad_set.get('end_time')),
@@ -299,30 +300,114 @@ class MetaClient:
             Ad.Field.adset_id,
             'tracking_specs', # Use string to avoid AttributeError if SDK is old
         ]
-        
+
+        creative_fields = [
+            AdCreative.Field.title,
+            AdCreative.Field.body,
+            AdCreative.Field.object_story_spec,
+            'asset_feed_spec',
+            AdCreative.Field.call_to_action_type,
+            AdCreative.Field.image_url,
+            AdCreative.Field.thumbnail_url,
+            AdCreative.Field.video_id,
+            'degrees_of_freedom_spec',
+        ]
+
         try:
             campaign = Campaign(campaign_id)
-            ads = campaign.get_ads(fields=fields)
-            
+            ads = list(campaign.get_ads(fields=fields))
+
+            # --- Batch fetch all creatives (chunked to respect Meta's 50-request batch limit) ---
+            BATCH_SIZE = 50
+            creative_ids = [ad.get('creative', {}).get('id') for ad in ads if ad.get('creative', {}).get('id')]
+            creative_raw = {}  # creative_id -> raw dict
+
+            if creative_ids:
+                api = FacebookAdsApi.get_default_api()
+
+                def make_creative_cb(cid):
+                    def cb(response):
+                        creative_raw[cid] = response.json()
+                    return cb
+
+                def make_creative_err_cb(cid):
+                    def cb(response):
+                        print(f"Batch creative fetch error for {cid}: {response.json()}")
+                        creative_raw[cid] = {}
+                    return cb
+
+                for i in range(0, len(creative_ids), BATCH_SIZE):
+                    chunk = creative_ids[i:i + BATCH_SIZE]
+                    batch = api.new_batch()
+                    for cid in chunk:
+                        AdCreative(cid).api_get(
+                            fields=creative_fields,
+                            batch=batch,
+                            success=make_creative_cb(cid),
+                            failure=make_creative_err_cb(cid),
+                        )
+                    batch.execute()
+
+            # --- Batch fetch all videos (chunked to respect Meta's 50-request batch limit) ---
+            video_ids = list({
+                raw.get('video_id')
+                for raw in creative_raw.values()
+                if raw.get('video_id')
+            })
+            video_raw = {}  # video_id -> (source, permalink, thumbnail)
+
+            if video_ids:
+                api = FacebookAdsApi.get_default_api()
+
+                def make_video_cb(vid):
+                    def cb(response):
+                        data = response.json()
+                        permalink = data.get('permalink_url')
+                        if permalink and isinstance(permalink, str) and permalink.startswith('/'):
+                            permalink = f"https://www.facebook.com{permalink}"
+                        thumbnail_url = None
+                        thumbnails = data.get('thumbnails', {}).get('data', [])
+                        if thumbnails:
+                            preferred = next((t for t in thumbnails if t.get('is_preferred')), None)
+                            thumbnail_url = (preferred or thumbnails[0]).get('uri')
+                        video_raw[vid] = (data.get('source'), permalink, thumbnail_url)
+                    return cb
+
+                def make_video_err_cb(vid):
+                    def cb(response):
+                        print(f"Batch video fetch error for {vid}: {response.json()}")
+                        video_raw[vid] = (None, None, None)
+                    return cb
+
+                for i in range(0, len(video_ids), BATCH_SIZE):
+                    chunk = video_ids[i:i + BATCH_SIZE]
+                    batch = api.new_batch()
+                    for vid in chunk:
+                        AdVideo(vid).api_get(
+                            fields=['source', 'permalink_url', 'thumbnails'],
+                            batch=batch,
+                            success=make_video_cb(vid),
+                            failure=make_video_err_cb(vid),
+                        )
+                    batch.execute()
+
+            # --- Process each ad using the pre-fetched data ---
             results = []
             for ad in ads:
                 creative_id = ad.get('creative', {}).get('id')
-                creative_details = self._get_creative_details(creative_id) if creative_id else {}
-                
+                raw = creative_raw.get(creative_id, {}) if creative_id else {}
+                creative_details = self._parse_creative(raw, video_raw) if raw else {}
+
                 # Extract Pixel ID from tracking_specs
                 pixel_id = "N/A"
                 if ad.get('tracking_specs'):
                     for spec in ad.get('tracking_specs'):
-                        # Check for offsite_conversion
                         if spec.get('action.type') == ['offsite_conversion']:
-                             pixel_id = spec.get('application')
-                             break
-                        # Sometimes it's a string, or structure varies. 
-                        # Fallback for simple check
+                            pixel_id = spec.get('application')
+                            break
                         if 'application' in spec and 'offsite_conversion' in str(spec.get('action.type')):
                             pixel_id = spec.get('application')
-                            
-                
+
                 results.append({
                     "id": ad.get('id'),
                     "name": ad.get('name'),
@@ -353,9 +438,219 @@ class MetaClient:
             # Fallback if permission issues or not found
             return object_id
 
+    def _parse_creative(self, creative, video_raw=None):
+        """Process a raw creative dict (from batch or SDK) into the standard output shape.
+        video_raw: optional dict of video_id -> (source_url, permalink_url, thumbnail_url)
+        """
+        if video_raw is None:
+            video_raw = {}
+
+        story_spec = creative.get('object_story_spec') or {}
+        link_data = story_spec.get('link_data') or {}
+        video_data = story_spec.get('video_data') or {}
+        photo_data = story_spec.get('photo_data') or {}
+        asset_feed = creative.get('asset_feed_spec') or {}
+
+        # --- Identity ---
+        page_id = story_spec.get('page_id')
+        page_name = self._resolve_identity_name(page_id, 'page') if page_id else "N/A"
+
+        instagram_id = (
+            creative.get('instagram_actor_id') or
+            story_spec.get('instagram_actor_id') or
+            story_spec.get('instagram_user_id') or
+            link_data.get('instagram_actor_id') or
+            photo_data.get('instagram_actor_id') or
+            video_data.get('instagram_actor_id')
+        )
+        instagram_handle = self._resolve_identity_name(instagram_id, 'instagram') if instagram_id else "N/A"
+
+        # --- Content Extraction ---
+        headline = None
+        primary_text = None
+        description = None
+        website_url = None
+        display_link = None
+        call_to_action = None
+        image_url = None
+        video_id = None
+        video_url = None
+        video_permalink_url = None
+        video_thumbnail_url = None
+
+        if link_data or video_data or photo_data:
+            headline = creative.get('title') or link_data.get('name') or video_data.get('title')
+            primary_text = creative.get('body') or link_data.get('message') or video_data.get('message')
+            description = link_data.get('description') or link_data.get('caption')
+            website_url = link_data.get('link') or video_data.get('call_to_action', {}).get('value', {}).get('link')
+            display_link = link_data.get('display_url')
+            call_to_action = creative.get('call_to_action_type') or link_data.get('call_to_action', {}).get('type')
+            image_url = creative.get('image_url') or link_data.get('picture') or creative.get('thumbnail_url')
+            video_id = creative.get('video_id') or video_data.get('video_id')
+
+        if not headline and asset_feed:
+            titles = asset_feed.get('titles', [])
+            if titles: headline = titles[0].get('text')
+            bodies = asset_feed.get('bodies', [])
+            if bodies: primary_text = bodies[0].get('text')
+            descriptions = asset_feed.get('descriptions', [])
+            if descriptions: description = descriptions[0].get('text')
+            images = asset_feed.get('images', [])
+            if images: image_url = images[0].get('url')
+            link_urls = asset_feed.get('link_urls', [])
+            if link_urls: website_url = link_urls[0].get('website_url')
+            ctas = asset_feed.get('call_to_action_types', [])
+            if ctas: call_to_action = ctas[0]
+            videos = asset_feed.get('videos', [])
+            if not video_id and videos:
+                video_id = videos[0].get('video_id')
+
+        if video_id:
+            if video_id in video_raw:
+                video_url, video_permalink_url, video_thumbnail_url = video_raw[video_id]
+            else:
+                video_url, video_permalink_url, video_thumbnail_url = self._get_video_links(video_id)
+
+        image_url = self._normalize_image_url(image_url) or video_thumbnail_url
+
+        # --- Browser Add-ons ---
+        browser_addons = []
+        browser_addons_details = {}
+
+        def add_browser_addon(name, details=None):
+            if name and name not in browser_addons:
+                browser_addons.append(name)
+            if details:
+                browser_addons_details[name.lower().replace(" ", "_")] = details
+
+        call_ads_configuration = asset_feed.get('call_ads_configuration') if hasattr(asset_feed, 'get') else None
+        if call_ads_configuration:
+            add_browser_addon("Call", {
+                "destination_type": call_ads_configuration.get('call_destination_type'),
+                "phone_number": call_ads_configuration.get('phone_number'),
+            })
+
+        cta_value = link_data.get('call_to_action', {}).get('value', {}) if hasattr(link_data, 'get') else {}
+        cta_type = (
+            link_data.get('call_to_action', {}).get('type')
+            or creative.get('call_to_action_type')
+        ) if hasattr(link_data, 'get') else creative.get('call_to_action_type')
+
+        lead_gen_form_id = cta_value.get('lead_gen_form_id') if hasattr(cta_value, 'get') else None
+        if lead_gen_form_id:
+            add_browser_addon("Instant Form", {"lead_gen_form_id": lead_gen_form_id})
+
+        if isinstance(cta_type, str) and 'WHATSAPP' in cta_type.upper():
+            add_browser_addon("WhatsApp")
+
+        if hasattr(asset_feed, 'keys'):
+            lower_keys = [key.lower() for key in asset_feed.keys()]
+            if any('whatsapp' in key for key in lower_keys):
+                add_browser_addon("WhatsApp")
+            if any(('instant' in key and 'form' in key) or 'lead' in key for key in lower_keys):
+                add_browser_addon("Instant Form")
+
+        # --- Enhancements / Features ---
+        explicit_opt_in_enhancements = []
+        explicit_opt_out_count = 0
+        implicit_enhancement_signals = []
+
+        def add_explicit_opt_in(label):
+            if label and label not in explicit_opt_in_enhancements:
+                explicit_opt_in_enhancements.append(label)
+
+        def add_implicit_signal(label):
+            if label and label not in implicit_enhancement_signals:
+                implicit_enhancement_signals.append(label)
+
+        FEATURE_MAPPING = {
+            'adapt_to_placement': 'Adapt To Placement',
+            'add_text_overlay': 'Add Dynamic Overlays',
+            'advantage_plus_creative': 'Advantage+ Creative',
+            'creative_stickers': 'Creative Stickers',
+            'description_automation': 'Description Automation',
+            'enhance_cta': 'Enhance CTA',
+            'image_animation': 'Image Animation',
+            'image_touchups': 'Visual Touch Ups',
+            'image_template': 'Image Templates (Overlays)',
+            'image_templates': 'Image Templates (Overlays)',
+            'image_background_gen': 'Gen AI Backgrounds',
+            'image_brightness_and_contrast': 'Brightness & Contrast',
+            'image_uncrop': 'Expand Image',
+            'inline_comment': 'Relevant Comments',
+            'media_type_automation': 'Dynamic Media',
+            'music': 'Music',
+            'music_generation': 'Music',
+            'pac_relaxation': 'Flex Media',
+            'product_extensions': 'Product Extensions',
+            'replace_media_text': 'Replace Media Text',
+            'reveal_details_over_time': 'Reveal Details Over Time',
+            'standard_enhancements': 'Standard Enhancements',
+            'text_optimizations': 'Text Optimizations',
+            'text_translation': 'Text Translation',
+            'video_auto_crop': 'Video Auto-Crop',
+        }
+
+        dof_spec = creative.get('degrees_of_freedom_spec') or {}
+        features_spec = dof_spec.get('creative_features_spec')
+
+        if features_spec:
+            for feature, details in features_spec.items():
+                enroll_status = details.get('enroll_status') if hasattr(details, 'get') else None
+                if enroll_status == 'OPT_IN':
+                    add_explicit_opt_in(FEATURE_MAPPING.get(feature, feature.replace('_', ' ').title()))
+                elif enroll_status == 'OPT_OUT':
+                    explicit_opt_out_count += 1
+
+        media_automation = (
+            photo_data.get('media_type_automation') or
+            video_data.get('media_type_automation')
+        )
+        if isinstance(media_automation, str) and media_automation.upper() == 'OPT_IN':
+            add_implicit_signal("Dynamic Media")
+
+        audios = asset_feed.get('audios') if hasattr(asset_feed, 'get') else None
+        if audios:
+            add_implicit_signal("Music")
+
+        if asset_feed:
+            ad_formats = asset_feed.get('ad_formats', [])
+            opt_type = asset_feed.get('optimization_type')
+            if 'AUTOMATIC_FORMAT' in ad_formats:
+                add_implicit_signal("Advantage+ Creative")
+            if opt_type == 'PLACEMENT':
+                add_implicit_signal("Flex Media")
+
+        if explicit_opt_in_enhancements:
+            enhancements_str = f"On: {', '.join(explicit_opt_in_enhancements)}"
+        elif features_spec and explicit_opt_out_count > 0:
+            enhancements_str = "Off (Explicitly OPT_OUT)"
+        elif implicit_enhancement_signals:
+            enhancements_str = f"Possibly On (Implicit): {', '.join(implicit_enhancement_signals)}"
+        else:
+            enhancements_str = "Unknown"
+
+        return {
+            "headline": headline,
+            "primary_text": primary_text,
+            "description": description,
+            "website_url": website_url,
+            "display_link": display_link,
+            "call_to_action": call_to_action,
+            "image_url": image_url,
+            "video_id": video_id,
+            "video_url": video_url,
+            "video_permalink_url": video_permalink_url,
+            "video_thumbnail_url": video_thumbnail_url,
+            "page_name": page_name,
+            "instagram_handle": instagram_handle,
+            "enhancements": enhancements_str,
+            "browser_addons_enabled": bool(browser_addons),
+            "browser_addons": browser_addons,
+            "browser_addons_details": browser_addons_details,
+        }
+
     def _get_creative_details(self, creative_id):
-        from facebook_business.adobjects.adcreative import AdCreative
-        
         # Use strings for newer/specific fields to ensure safety
         fields = [
             AdCreative.Field.title,
