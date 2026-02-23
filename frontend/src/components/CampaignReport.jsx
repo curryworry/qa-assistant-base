@@ -296,7 +296,11 @@ function CampaignReport({ data, view = 'combined' }) {
       {warnings.ad_sets?.error ? (
         <Card className="border-amber-300 bg-amber-50">
           <CardContent className="py-3 text-sm text-amber-900">
-            Ad set details are temporarily unavailable from Meta API. Showing ad-group fallback from returned ads.
+            <span className="font-semibold">Ad set warning:</span>{' '}
+            {warnings.ad_sets.error}
+            {warnings.ad_sets.code && (
+              <span className="ml-2 font-mono text-xs opacity-70">[{warnings.ad_sets.code}]</span>
+            )}
           </CardContent>
         </Card>
       ) : null}
