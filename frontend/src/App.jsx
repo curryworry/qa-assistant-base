@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   LayoutDashboard,
   Layers,
@@ -7,9 +7,18 @@ import {
   FileBarChart2,
   Settings,
   Search,
+  Lock,
 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import CampaignReport from '@/components/CampaignReport'
 
@@ -22,12 +31,78 @@ const navItems = [
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
 
+const ACCESS_TOKEN_STORAGE_KEY = 'qa_access_token'
+
 function App() {
+  const API_URL = useMemo(() => import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001', [])
+
+  const [authEnabled, setAuthEnabled] = useState(false)
+  const [authLoading, setAuthLoading] = useState(true)
+  const [accessToken, setAccessToken] = useState(() => sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || '')
+  const [password, setPassword] = useState('')
+  const [authError, setAuthError] = useState('')
+  const [authSubmitting, setAuthSubmitting] = useState(false)
+
   const [campaignId, setCampaignId] = useState('')
   const [reportData, setReportData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [activeView, setActiveView] = useState('combined')
+
+  useEffect(() => {
+    let cancelled = false
+
+    const checkAuthStatus = async () => {
+      try {
+        const response = await fetch(`${API_URL}/api/auth/status`)
+        const data = await response.json().catch(() => ({}))
+        if (!cancelled) setAuthEnabled(Boolean(data.enabled))
+      } catch {
+        if (!cancelled) setAuthEnabled(false)
+      } finally {
+        if (!cancelled) setAuthLoading(false)
+      }
+    }
+
+    checkAuthStatus()
+    return () => {
+      cancelled = true
+    }
+  }, [API_URL])
+
+  const login = async () => {
+    setAuthSubmitting(true)
+    setAuthError('')
+
+    try {
+      const response = await fetch(`${API_URL}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      })
+      const data = await response.json().catch(() => ({}))
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Login failed')
+      }
+
+      const token = data.token || ''
+      sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token)
+      setAccessToken(token)
+      setPassword('')
+    } catch (err) {
+      setAuthError(err.message)
+    } finally {
+      setAuthSubmitting(false)
+    }
+  }
+
+  const logout = () => {
+    sessionStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY)
+    setAccessToken('')
+    setReportData(null)
+    setError('')
+  }
 
   const fetchReport = async () => {
     if (!campaignId.trim()) return
@@ -37,11 +112,16 @@ function App() {
     setReportData(null)
 
     try {
-      const API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:5001'
-      const response = await fetch(`${API_URL}/api/report/${campaignId}`)
+      const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined
+      const response = await fetch(`${API_URL}/api/report/${campaignId}`, { headers })
       const data = await response.json()
 
       if (!response.ok) {
+        if (response.status === 401) {
+          logout()
+          setAuthError('Session expired. Please re-enter the access password.')
+          return
+        }
         throw new Error(data.error || 'Failed to fetch report')
       }
 
@@ -54,6 +134,52 @@ function App() {
   }
 
   const resolvedView = activeView === 'dashboard' ? 'combined' : activeView
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[radial-gradient(circle_at_top_right,_rgba(37,99,235,0.08),_transparent_45%),linear-gradient(180deg,_#f7f9fd_0%,_#eef2f8_100%)] px-4">
+        <div className="text-sm text-slate-600">Loading…</div>
+      </div>
+    )
+  }
+
+  if (authEnabled && !accessToken) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[radial-gradient(circle_at_top_right,_rgba(37,99,235,0.08),_transparent_45%),linear-gradient(180deg,_#f7f9fd_0%,_#eef2f8_100%)] px-4">
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <div className="mb-2 flex items-center gap-2 text-slate-900">
+              <Lock className="h-5 w-5" />
+              <CardTitle>Enter password</CardTitle>
+            </div>
+            <CardDescription>This app is protected by a simple access password.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <Input
+              type="password"
+              placeholder="Access password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') login()
+              }}
+              autoFocus
+            />
+            {authError ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                {authError}
+              </div>
+            ) : null}
+          </CardContent>
+          <CardFooter className="justify-end">
+            <Button onClick={login} disabled={authSubmitting || !password} className="bg-blue-600 hover:bg-blue-700">
+              {authSubmitting ? 'Checking…' : 'Unlock'}
+            </Button>
+          </CardFooter>
+        </Card>
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-[radial-gradient(circle_at_top_right,_rgba(37,99,235,0.08),_transparent_45%),linear-gradient(180deg,_#f7f9fd_0%,_#eef2f8_100%)]">
@@ -104,9 +230,21 @@ function App() {
                     className="h-11 border-slate-300 bg-white pl-10"
                   />
                 </div>
-                <Button onClick={fetchReport} disabled={loading} className="h-11 bg-blue-600 px-5 hover:bg-blue-700">
-                  {loading ? 'Analyzing...' : 'Generate Report'}
-                </Button>
+                <div className="flex gap-2">
+                  <Button onClick={fetchReport} disabled={loading} className="h-11 bg-blue-600 px-5 hover:bg-blue-700">
+                    {loading ? 'Analyzing...' : 'Generate Report'}
+                  </Button>
+                  {authEnabled ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={logout}
+                      className="h-11 border-slate-300 bg-white px-4 text-slate-700 hover:bg-slate-50"
+                    >
+                      Logout
+                    </Button>
+                  ) : null}
+                </div>
               </div>
             </div>
           </header>

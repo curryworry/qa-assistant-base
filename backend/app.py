@@ -2,11 +2,18 @@ from flask import Flask, jsonify, request
 from flask_cors import CORS
 from dotenv import load_dotenv
 import os
+import hmac
+from itsdangerous import URLSafeTimedSerializer, BadSignature, BadTimeSignature, SignatureExpired
 
 load_dotenv()
 
 app = Flask(__name__)
-CORS(app)
+CORS(
+    app,
+    resources={r"/api/*": {"origins": "*"}},
+    allow_headers=["Content-Type", "Authorization"],
+    methods=["GET", "POST", "OPTIONS"],
+)
 
 from meta_client import MetaClient
 
@@ -18,9 +25,86 @@ try:
 except Exception as e:
     print(f"Warning: MetaClient not initialized (missing env vars?): {e}")
 
+ACCESS_PASS = os.getenv("ACCESS_PASS") or ""
+AUTH_ENABLED = bool(ACCESS_PASS)
+ACCESS_TOKEN_SECRET = os.getenv("ACCESS_TOKEN_SECRET") or ACCESS_PASS
+TOKEN_MAX_AGE_SECONDS = int(os.getenv("ACCESS_TOKEN_MAX_AGE_SECONDS") or str(60 * 60 * 24 * 7))  # 7 days
+token_serializer = (
+    URLSafeTimedSerializer(ACCESS_TOKEN_SECRET, salt="qa-assistant-access") if AUTH_ENABLED else None
+)
+
+AUTH_ALLOWLIST = {
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/login",
+}
+
+
+def _get_bearer_token():
+    auth_header = request.headers.get("Authorization") or ""
+    if auth_header.startswith("Bearer "):
+        return auth_header[len("Bearer ") :].strip()
+    return ""
+
+
+def _is_authenticated():
+    if not AUTH_ENABLED:
+        return True
+
+    token = _get_bearer_token()
+    if not token:
+        return False
+
+    try:
+        data = token_serializer.loads(token, max_age=TOKEN_MAX_AGE_SECONDS)
+        return bool(data.get("authed"))
+    except (BadSignature, BadTimeSignature, SignatureExpired):
+        return False
+
+
+@app.before_request
+def require_auth():
+    if not AUTH_ENABLED:
+        return None
+
+    if request.method == "OPTIONS":
+        return None
+
+    if not request.path.startswith("/api/"):
+        return None
+
+    if request.path in AUTH_ALLOWLIST:
+        return None
+
+    if _is_authenticated():
+        return None
+
+    return jsonify({"error": "Unauthorized"}), 401
+
+
 @app.route('/api/health', methods=['GET'])
 def health_check():
     return jsonify({"status": "healthy", "message": "Backend is running"})
+
+@app.route("/api/auth/status", methods=["GET"])
+def auth_status():
+    return jsonify({"enabled": AUTH_ENABLED})
+
+
+@app.route("/api/auth/login", methods=["POST"])
+def auth_login():
+    if not AUTH_ENABLED:
+        return jsonify({"enabled": False, "token": None})
+
+    payload = request.get_json(silent=True) or {}
+    password = payload.get("password") or ""
+
+    if not hmac.compare_digest(password, ACCESS_PASS):
+        return jsonify({"error": "Invalid password"}), 401
+
+    token = token_serializer.dumps({"authed": True})
+    return jsonify({"token": token, "expires_in_seconds": TOKEN_MAX_AGE_SECONDS})
+
 
 @app.route('/api/report/<campaign_id>', methods=['GET'])
 def get_campaign_report(campaign_id):

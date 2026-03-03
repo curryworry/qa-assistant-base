@@ -40,6 +40,7 @@ Provide these env vars (the backend uses `python-dotenv` to load them):
 - `ACCESS_TOKEN`
 - `META_APP_ID`
 - `META_APP_SECRET`
+- `ACCESS_PASS` (optional): if set, enables a basic password gate for all `/api/*` endpoints (except health + auth)
 
 You can set them in your shell, or in a local dotenv file (see `backend/.env`).
 
@@ -55,10 +56,15 @@ The frontend reads `VITE_API_URL` (see `frontend/.env.development`). If unset, i
 
 ## API
 
-The backend is intentionally small and exposes two endpoints:
+The backend is intentionally small and exposes these endpoints:
 
 - `GET /api/health`
   - Returns: `{ "status": "healthy", "message": "Backend is running" }`
+- `GET /api/auth/status`
+  - Returns: `{ "enabled": true|false }`
+- `POST /api/auth/login`
+  - Body: `{ "password": "..." }`
+  - Returns: `{ "token": "...", "expires_in_seconds": 604800 }`
 - `GET /api/report/<campaign_id>`
   - Returns a normalized QA report:
     ```json
