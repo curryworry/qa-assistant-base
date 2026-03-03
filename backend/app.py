@@ -86,6 +86,11 @@ def require_auth():
 def health_check():
     return jsonify({"status": "healthy", "message": "Backend is running"})
 
+
+@app.route("/", methods=["GET"])
+def root_health():
+    return jsonify({"status": "ok", "service": "qa-assistant-backend"})
+
 @app.route("/api/auth/status", methods=["GET"])
 def auth_status():
     return jsonify({"enabled": AUTH_ENABLED})
