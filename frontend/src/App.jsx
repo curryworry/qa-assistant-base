@@ -39,6 +39,7 @@ function App() {
   const [authEnabled, setAuthEnabled] = useState(false)
   const [authLoading, setAuthLoading] = useState(true)
   const [accessToken, setAccessToken] = useState(() => sessionStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || '')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [authError, setAuthError] = useState('')
   const [authSubmitting, setAuthSubmitting] = useState(false)
@@ -78,7 +79,7 @@ function App() {
       const response = await fetch(`${API_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ username, password }),
       })
       const data = await response.json().catch(() => ({}))
 
@@ -89,6 +90,7 @@ function App() {
       const token = data.token || ''
       sessionStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token)
       setAccessToken(token)
+      setUsername('')
       setPassword('')
     } catch (err) {
       setAuthError(err.message)
@@ -119,7 +121,7 @@ function App() {
       if (!response.ok) {
         if (response.status === 401) {
           logout()
-          setAuthError('Session expired. Please re-enter the access password.')
+          setAuthError('Session expired. Please sign in again.')
           return
         }
         throw new Error(data.error || 'Failed to fetch report')
@@ -150,20 +152,29 @@ function App() {
           <CardHeader>
             <div className="mb-2 flex items-center gap-2 text-slate-900">
               <Lock className="h-5 w-5" />
-              <CardTitle>Enter password</CardTitle>
+              <CardTitle>Sign in</CardTitle>
             </div>
-            <CardDescription>This app is protected by a simple access password.</CardDescription>
+            <CardDescription>This app is protected by a username and password.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <Input
+              type="text"
+              placeholder="Username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') login()
+              }}
+              autoFocus
+            />
+            <Input
               type="password"
-              placeholder="Access password"
+              placeholder="Password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') login()
               }}
-              autoFocus
             />
             {authError ? (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -172,7 +183,11 @@ function App() {
             ) : null}
           </CardContent>
           <CardFooter className="justify-end">
-            <Button onClick={login} disabled={authSubmitting || !password} className="bg-blue-600 hover:bg-blue-700">
+            <Button
+              onClick={login}
+              disabled={authSubmitting || !username || !password}
+              className="bg-blue-600 hover:bg-blue-700"
+            >
               {authSubmitting ? 'Checking…' : 'Unlock'}
             </Button>
           </CardFooter>

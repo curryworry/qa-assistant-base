@@ -25,8 +25,9 @@ try:
 except Exception as e:
     print(f"Warning: MetaClient not initialized (missing env vars?): {e}")
 
+ACCESS_USER = os.getenv("ACCESS_USER") or ""
 ACCESS_PASS = os.getenv("ACCESS_PASS") or ""
-AUTH_ENABLED = bool(ACCESS_PASS)
+AUTH_ENABLED = bool(ACCESS_USER or ACCESS_PASS)
 ACCESS_TOKEN_SECRET = os.getenv("ACCESS_TOKEN_SECRET") or ACCESS_PASS
 TOKEN_MAX_AGE_SECONDS = int(os.getenv("ACCESS_TOKEN_MAX_AGE_SECONDS") or str(60 * 60 * 24 * 7))  # 7 days
 token_serializer = (
@@ -57,7 +58,14 @@ def _is_authenticated():
 
     try:
         data = token_serializer.loads(token, max_age=TOKEN_MAX_AGE_SECONDS)
-        return bool(data.get("authed"))
+        if not data.get("authed"):
+            return False
+
+        # Tie sessions to the configured username so stale/legacy tokens cannot bypass login.
+        token_user = data.get("user") or ""
+        if not ACCESS_USER:
+            return False
+        return hmac.compare_digest(token_user, ACCESS_USER)
     except (BadSignature, BadTimeSignature, SignatureExpired):
         return False
 
@@ -101,13 +109,19 @@ def auth_login():
     if not AUTH_ENABLED:
         return jsonify({"enabled": False, "token": None})
 
+    if not ACCESS_USER or not ACCESS_PASS:
+        return jsonify({"error": "Auth is misconfigured. Set ACCESS_USER and ACCESS_PASS."}), 500
+
     payload = request.get_json(silent=True) or {}
+    username = payload.get("username") or ""
     password = payload.get("password") or ""
 
-    if not hmac.compare_digest(password, ACCESS_PASS):
-        return jsonify({"error": "Invalid password"}), 401
+    username_matches = hmac.compare_digest(username, ACCESS_USER)
+    password_matches = hmac.compare_digest(password, ACCESS_PASS)
+    if not username_matches or not password_matches:
+        return jsonify({"error": "Invalid username or password"}), 401
 
-    token = token_serializer.dumps({"authed": True})
+    token = token_serializer.dumps({"authed": True, "user": username})
     return jsonify({"token": token, "expires_in_seconds": TOKEN_MAX_AGE_SECONDS})
 
 

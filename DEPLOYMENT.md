@@ -27,7 +27,8 @@ We will use [Render](https://render.com/) for the Flask backend.
         *   `ACCESS_TOKEN`
         *   `META_APP_ID`
         *   `META_APP_SECRET`
-        *   `ACCESS_PASS` (optional, enables the password page)
+        *   `ACCESS_USER` (optional, username for app login)
+        *   `ACCESS_PASS` (optional, password for app login)
 4.  **Deploy**: Click **Create Web Service**.
 5.  **Copy the URL**: Once deployed, Render will give you a URL (e.g., `https://qa-assistant-backend.onrender.com`). **Save this URL.**
 

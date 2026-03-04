@@ -40,7 +40,10 @@ Provide these env vars (the backend uses `python-dotenv` to load them):
 - `ACCESS_TOKEN`
 - `META_APP_ID`
 - `META_APP_SECRET`
-- `ACCESS_PASS` (optional): if set, enables a basic password gate for all `/api/*` endpoints (except health + auth)
+- `ACCESS_USER` (optional): username for basic app access
+- `ACCESS_PASS` (optional): password for basic app access
+
+If either `ACCESS_USER` or `ACCESS_PASS` is set, login is enabled and both values must be configured.
 
 You can set them in your shell, or in a local dotenv file (see `backend/.env`).
 
@@ -63,7 +66,7 @@ The backend is intentionally small and exposes these endpoints:
 - `GET /api/auth/status`
   - Returns: `{ "enabled": true|false }`
 - `POST /api/auth/login`
-  - Body: `{ "password": "..." }`
+  - Body: `{ "username": "...", "password": "..." }`
   - Returns: `{ "token": "...", "expires_in_seconds": 604800 }`
 - `GET /api/report/<campaign_id>`
   - Returns a normalized QA report:
