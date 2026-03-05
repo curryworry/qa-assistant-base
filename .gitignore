@@ -8,3 +8,4 @@ dist
 frontend/.env.development
 .DS_Store
 *.pyc
+.env*
