@@ -1,47 +1,40 @@
 
-# Meta Ads QA Assistant - Documentation
+# Meta Ads QA Assistant Documentation
 
-This directory contains comprehensive documentation for the Meta Ads QA Assistant project. It is designed to help AI agents and developers understand the codebase, reasoning, and architectural decisions.
+This directory contains architecture and implementation docs for the current project state.
 
 ## Documentation Index
 
-- **[Backend Architecture](BACKEND_ARCHITECTURE.md)**: Detailed explanation of the Flask server, `MetaClient` logic, API endpoints, data normalization, and error handling.
-- **[Frontend Architecture](FRONTEND_ARCHITECTURE.md)**: Overview of the React application, component structure, state management, and UI design choices.
-- **[Meta API Guide](../META_API_GUIDE.md)**: Reference for the Meta Marketing API specificities encountered during development (fields, edge cases).
-- **[QA Requirements](../QA_REQUIREMENTS.md)**: The original requirements document outlining the necessary data points for QA.
+- [BACKEND_ARCHITECTURE.md](BACKEND_ARCHITECTURE.md): Flask API structure, auth/authorization flow, Supabase integration, and Meta data normalization.
+- [FRONTEND_ARCHITECTURE.md](FRONTEND_ARCHITECTURE.md): React app state orchestration, Supabase OTP login flow, workspace bootstrap, and report rendering.
+- [../META_API_GUIDE.md](../META_API_GUIDE.md): Meta Marketing API field notes and edge cases.
+- [../QA_REQUIREMENTS.md](../QA_REQUIREMENTS.md): Original QA checklist and required report fields.
+- [../DEPLOYMENT.md](../DEPLOYMENT.md): Deployment setup for Render, Vercel, and required Supabase env configuration.
 
-## Project Overview
+## Current Product Shape
 
-The Meta Ads QA Assistant is a tool designed to streamline the Quality Assurance (QA) process for Meta advertising campaigns. It allows users to input a Campaign ID and receive a structured report detailing key settings at the Campaign, Ad Set, and Ad levels.
+The app is now multi-tenant by workspace:
+- Users authenticate via Supabase email OTP/magic link.
+- Backend validates Supabase bearer tokens.
+- Report execution requires workspace membership and allowed role.
+- Frontend auto-loads or auto-creates the user's first workspace.
 
-### Core Goals
-1.  **Retrieve Accurate Data**: Fetch data directly from the Meta Marketing API.
-2.  **Normalize & Format**: Convert raw API data (often cryptic or nested) into user-friendly formats (e.g., readable dates, location names, placements).
-3.  **Highlight QA Critical Info**: Specifically surface "Enhancements" (Advantage+ Creative features), Pixel IDs, Identity (Page/IG), and URL parameters which are crucial for QA but often buried in Ads Manager.
+## Quick Local Start
 
-### Technology Stack
+1. Backend:
+```bash
+cd backend
+pip install -r requirements.txt
+python app.py
+```
 
--   **Backend**: Python (Flask)
-    -   Uses `facebook-business` SDK for API interaction.
-    -   Handles complex data transformation logic to keep the frontend simple.
--   **Frontend**: React (Vite)
-    -   Provides a clean, responsive UI.
-    -   Fetches ready-to-display JSON from the backend.
--   **Communication**: REST API (JSON)
+2. Frontend:
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
-## Quick Start
-
-1.  **Backend**:
-    ```bash
-    cd backend
-    pip install -r requirements.txt
-    python app.py
-    ```
-    (Requires `.env` with `ACCESS_TOKEN`, `META_APP_ID`, `META_APP_SECRET`)
-
-2.  **Frontend**:
-    ```bash
-    cd frontend
-    npm install
-    npm run dev
-    ```
+Required env vars:
+- Backend: `ACCESS_TOKEN`, `META_APP_ID`, `META_APP_SECRET`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`
+- Frontend: `VITE_API_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`

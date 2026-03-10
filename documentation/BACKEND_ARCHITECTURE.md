@@ -1,53 +1,83 @@
 
 # Backend Architecture Documentation
 
-This document explains the architecture, reasoning, and implementation details of the Python backend for the Meta Ads QA Assistant.
+This document describes the current Flask backend architecture for the Meta Ads QA Assistant.
 
 ## Key Files
 
-### `app.py` (Flask Server)
--   **Role**: Entry point for the backend API.
--   **Functionality**:
-    -   Initializes the `MetaClient`.
-    -   Exposes a single endpoint `GET /api/report/<campaign_id>` to fetch all necessary data.
-    -   Handles CORS to allow requests from the frontend (running on a different port during dev).
--   **Reasoning**: Flask was chosen for its simplicity and Python's robust `facebook-business` SDK. A single endpoint simplifies frontend data fetching logic (one call vs. multiple chained calls).
+### `backend/app.py` (HTTP API + Auth/Authorization Layer)
 
-### `meta_client.py` (Core Logic)
-This file contains the `MetaClient` class, which handles all interactions with the Meta Marketing API. It is the sophisticated "brain" of the backend.
+Role:
+- Flask entry point and endpoint routing
+- Authentication and workspace-level authorization checks
+- Response shaping for frontend consumption
 
-#### `get_campaign_details(campaign_id)`
--   **Purpose**: Fetches top-level campaign settings.
--   **Key Considerations**:
-    -   **Budget Normalization**: Meta returns budgets in basic currency units (cents). We divide by 100 to display dollars (`budget_amount = raw_budget / 100`) for QA readability.
-    -   **Buying Type & Objective**: Direct fetch.
+Main responsibilities:
+- Initializes `MetaClient` for Meta Marketing API access.
+- Enables CORS for `/api/*` including `Authorization` and `X-Workspace-Id` headers.
+- Supports two auth models:
+  - Optional app-level username/password token auth (`/api/auth/login`)
+  - Supabase bearer token validation for workspace-aware endpoints
+- Authorizes workspace access and report-run roles (`owner`, `admin`, `analyst`).
+- Exposes endpoints:
+  - `GET /api/health`
+  - `GET /` (root health)
+  - `GET /api/auth/status`
+  - `POST /api/auth/login`
+  - `GET /api/me/workspaces`
+  - `POST /api/me/workspaces`
+  - `GET /api/report/<campaign_id>`
 
-#### `get_ad_sets(campaign_id)`
--   **Purpose**: Fetches Ad Sets and transforms their settings into readable formats.
--   **Reasoning for Granularity**: We fetch specific fields like `targeting`, `promoted_object`, `start_time` instead of `fields='*'` to optimize payload size and handle specific nested structures.
--   **Key Transformations**:
-    -   **Date Formatting (`_format_date`)**: Meta returns ISO 8601 strings. We convert them to `MMM DD YYYY, HH:MM AM/PM` to match human expectations.
-    -   **Location Targeting (`_format_location`)**: Meta's `geo_locations` is a nested JSON object (cities, regions, custom_locations). Our helper function flattens this into a list of readable strings (e.g., "New York, NY + 25mi").
-    -   **Placements (`_format_placements`)**: Meta API returns internal keys like `facebook_feed` or `instagram_stream`. We map these to user-friendly names ("Facebook Feed", "Instagram Feed") using a `PLACEMENT_MAP` dictionary. This is vital for QA as clients use the UI names, not API keys.
-    -   **Targeting**: Extracts age, gender, and detailed interest targeting into readable summaries.
+Authorization flow for report requests:
+1. Read `Authorization: Bearer <supabase_access_token>`
+2. Read `X-Workspace-Id`
+3. Validate token via `GET {SUPABASE_URL}/auth/v1/user`
+4. Query `workspace_members` via Supabase REST to verify membership
+5. Enforce allowed role set for report execution
 
-#### `get_ads(campaign_id)`
--   **Purpose**: Fetches Ads and, crucially, their Creative details.
--   **Reasoning**: Ad QA is critical. We need to verify the *actual* creative being served.
--   **Key Complexity - Adv+ / Dynamic Creatives**:
-    -   **Identity Resolution**: We fetch Page names and Instagram handles. For Instagram, we fallback to Actor IDs if handles aren't directly available, or resolve them via the `Page` node API if needed.
-    -   **Enhancements Detection (`_get_creative_details`)**: This is the most complex part.
-        -   **Reasoning**: "Advantage+ Creative" applies automatic enhancements (music, brightness, cropping). Ads Manager shows these as "Standard Enhancements: On". The API exposes this deeply nested in `degrees_of_freedom_spec` -> `creative_features_spec`.
-        -   **Logic**: we iterate through `creative_features_spec`, identifying `enroll_status: OPT_IN` features. We map cryptic keys (e.g., `standard_enhancements`, `image_touchups`) to UI names.
-    -   **Asset Feed vs. Object Story Spec**:
-        -   **Standard Ads**: Use `object_story_spec`.
-        -   **Dynamic / Advantage+**: Use `asset_feed_spec`. The code checks both to ensure robust extraction regardless of ad format.
-    -   **Pixel ID**: Extracted from `tracking_specs` -> `application` field in `offsite_conversion` actions.
+### `backend/meta_client.py` (Meta API Adapter + Data Normalization)
+
+Role:
+- Encapsulates all Meta Marketing API calls via `facebook_business`
+- Normalizes campaign, ad set, and ad/creative payloads into frontend-ready JSON
+
+Key methods:
+- `get_campaign_details(campaign_id)`
+- `get_ad_sets(campaign_id)`
+- `get_ads(campaign_id)`
+
+Important behavior:
+- Budget normalization (minor currency units -> decimal display)
+- Placement/targeting mapping to human-readable labels
+- Creative-level extraction for identity, assets, CTA, URLs, pixel IDs, and enhancement flags
+- Error payload shaping with code hints (for example, rate-limit classification)
+
+## Supabase Integration Details
+
+The backend uses server-side Supabase credentials (`SUPABASE_SECRET_KEY` or `SUPABASE_SERVICE_ROLE_KEY`) to:
+- Validate frontend bearer tokens
+- Resolve workspace memberships and roles
+- Create workspaces through PostgREST (`/rest/v1/workspaces`)
+
+Workspace APIs:
+- `GET /api/me/workspaces`: loads memberships + workspace metadata and returns default workspace id
+- `POST /api/me/workspaces`: creates first workspace when none exists for the user; expects DB-side membership trigger/policy to assign owner role
+
+## Error Handling and Response Strategy
+
+- Authentication failures return `401`.
+- Missing/invalid workspace context returns `400`/`403`.
+- Membership/service query failures return `500`.
+- Meta API errors are returned as JSON payloads and surfaced by frontend.
+- Report endpoint can include non-fatal section warnings:
+  - `warnings.ad_sets`
+  - `warnings.ads`
 
 ## Data Normalization Philosophy
-The backend acts as a **Facade**. The raw Meta API is complex, deeply nested, and uses internal identifiers. The backend's job is to:
-1.  **Flatten**: Reduce nesting depth.
-2.  **Translate**: API Keys -> Human Readable Text.
-3.  **Sanitize**: Handle missing keys safely (`.get()` with defaults) to prevent crashes on "draft" or incomplete ads.
 
-This ensures the Frontend remains "dumb" - it just displays the clean strings it receives.
+The backend acts as a facade over Meta API complexity:
+1. Flatten nested API objects.
+2. Translate internal keys into QA-friendly fields.
+3. Preserve robust defaults to avoid client crashes with incomplete entities.
+
+This keeps frontend rendering logic simple and resilient.

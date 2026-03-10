@@ -1,42 +1,73 @@
 
 # Frontend Architecture Documentation
 
-This document outlines the architecture, component structure, and implementation details of the React frontend for the Meta Ads QA Assistant.
+This document describes the current React frontend architecture for the Meta Ads QA Assistant.
 
 ## Key Files
 
-### `src/App.jsx` (Main Container)
--   **Role**: Application root and state manager.
--   **Functionality**:
-    -   **State**: Manages `campaignId` (input), `reportData` (API response), `loading` (spinner state), and `error` (failure messages).
-    -   **API Integration**: Fetches data from the Flask backend (`/api/report/<id>`) using native `fetch`.
-    -   **User Feedback**: Displays loading text ("Analyzing...") and error messages directly in the UI.
--   **Reasoning**: Keep logic simple. No Redux or complex state management needed for a single-view application.
+### `frontend/src/App.jsx` (App Shell + State Orchestration)
 
-### `src/components/CampaignReport.jsx` (Display Component)
--   **Role**: Renders the fetched campaign data in a structured, readable format.
--   **Structure**:
-    -   **Campaign Section**: Top-level summary (Buying Type, Objective, Budget).
-    -   **Ad Sets Section**: List of Ad Sets.
-        -   **Targeting Detail**: We specifically break out targeting into "Demographics", "Locations", "Interests", and "Placements" grids for quick scanning. This matches the QA workflow where auditors verify specific granular settings.
-    -   **Ads Section**: List of Ads.
-        -   **Visual Preview**: Renders `image_url` if available to confirm creative.
-        -   **Identity Verification**: Explicitly shows Page Name and Instagram Handle to catch identity mix-ups.
-        -   **Pixel & Enhancements**: Highlights technical setup details often missed in Ads Manager's default view.
--   **Design Decision**: A clean, single-page scrollable report allows auditors to verify everything in one pass without clicking through multiple tabs (unlike Ads Manager).
+Role:
+- Root UI container
+- Auth/session bootstrap
+- Workspace bootstrap and selection
+- Report fetch trigger and high-level error handling
 
-### Styling (`App.css`, `index.css`)
--   **Approach**: Pure CSS.
--   **Key Styles**:
-    -   **Responsiveness**: Uses flexbox/grid layouts (`.grid`, `.card`) to adapt to screen sizes.
-    -   **Clarity**: High contrast text, clear section headers (`h2`, `h3`), and card-based layout to separate distinct entities (Ad Sets, Ads).
-    -   **Modularity**: Scoped classes where possible.
+Core state domains:
+- Auth state: `session`, email OTP flow, login/logout status
+- Workspace state: memberships, selected workspace, workspace loading/errors
+- Report state: campaign id input, loading status, report payload, API errors
+- View state: active dashboard tab (combined/ad sets/ads/reports/settings)
+
+Key behaviors:
+- Uses Supabase auth session on app load.
+- Supports magic-link + OTP code verification flow.
+- Loads user workspaces from backend and auto-creates first workspace when needed.
+- Sends both `Authorization` and `X-Workspace-Id` when requesting reports.
+- Blocks report execution in UI if workspace role is not allowed.
+
+### `frontend/src/lib/supabase.js` (Supabase Client)
+
+Role:
+- Centralized Supabase client initialization
+- Feature flag for missing configuration
+
+Environment variables:
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_PUBLISHABLE_KEY`
+
+When missing, the app renders a configuration notice instead of attempting auth.
+
+### `frontend/src/components/CampaignReport.jsx` (Report Rendering)
+
+Role:
+- Pure display component for normalized backend response
+- Renders campaign summary, ad set details, ad/creative details, and report warnings
+
+Design approach:
+- Backend performs heavy normalization.
+- Frontend focuses on structured display and QA readability.
+
+## UI and Styling
+
+- Uses Tailwind utility classes and shadcn-style primitives (`Button`, `Card`, `Input`, etc.).
+- Navigation and report views are split into dashboard-style sections.
+- Includes responsive layout behavior for desktop and smaller screens.
 
 ## Data Flow
-1.  **User Input**: User types Campaign ID -> `App.jsx`.
-2.  **Fetch**: `App.jsx` calls Python Backend.
-3.  **Render**: Backend returns normalized JSON -> `App.jsx` updates state -> `CampaignReport.jsx` receives `data` prop and renders.
+
+1. User signs in through Supabase email OTP/magic link.
+2. Frontend loads workspaces via backend `GET /api/me/workspaces`.
+3. If none exist, frontend creates one via `POST /api/me/workspaces`.
+4. User enters campaign id and requests a report.
+5. Frontend calls `GET /api/report/<campaign_id>` with:
+   - `Authorization: Bearer <supabase_access_token>`
+   - `X-Workspace-Id: <workspace_uuid>`
+6. `CampaignReport` renders returned payload and any warnings.
 
 ## Error Handling
--   **API Errors**: If the backend returns a 400/500 (e.g., invalid ID, token error), the frontend displays the error message returned by the JSON response, ensuring the user knows *why* it failed (not just "Something went wrong").
--   **Empty Data**: Components check for existence (`if (!data) return null`) to prevent crashes during loading or failed requests.
+
+- Session/auth errors: user is logged out and prompted to sign in again.
+- Workspace bootstrap errors: surfaced via inline warning banner.
+- Report fetch errors: surfaced in the main error area with backend-provided message.
+- Empty report state: renderer handles `null` data without crashing.

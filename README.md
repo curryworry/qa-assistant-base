@@ -69,6 +69,20 @@ The backend is intentionally small and exposes these endpoints:
 
 - `GET /api/health`
   - Returns: `{ "status": "healthy", "message": "Backend is running" }`
+- `GET /`
+  - Returns root service health JSON.
+- `GET /api/auth/status`
+  - Returns: `{ "enabled": true|false }`
+- `POST /api/auth/login`
+  - Optional app-level login (only relevant when `ACCESS_USER` + `ACCESS_PASS` are configured)
+  - Body:
+    ```json
+    { "username": "...", "password": "..." }
+    ```
+  - Returns:
+    ```json
+    { "token": "...", "expires_in_seconds": 604800 }
+    ```
 - `GET /api/me/workspaces`
   - Requires:
     - `Authorization: Bearer <supabase_access_token>`
@@ -172,6 +186,7 @@ There are a few local scripts at repo root (`debug_ad.py`, `debug_ad_deep.py`, `
 ## Notes / troubleshooting
 
 - If the backend responds with `Meta Client not initialized`, confirm your Meta env vars are set and visible to the process.
+- If `/api/report/*` or `/api/me/*` returns Supabase configuration errors, confirm `SUPABASE_URL` + `SUPABASE_SECRET_KEY` are configured on backend.
 - Render free tier may spin down after inactivity; the first request can be slow.
 
 ## Security
