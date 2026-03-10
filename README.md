@@ -40,6 +40,8 @@ Provide these env vars (the backend uses `python-dotenv` to load them):
 - `ACCESS_TOKEN`
 - `META_APP_ID`
 - `META_APP_SECRET`
+- `SUPABASE_URL` (required for tenant enforcement on `/api/report/*`)
+- `SUPABASE_SECRET_KEY` (required for workspace membership checks)
 - `ACCESS_USER` (optional): username for basic app access
 - `ACCESS_PASS` (optional): password for basic app access
 
@@ -57,18 +59,57 @@ npm run dev
 
 The frontend reads `VITE_API_URL` (see `frontend/.env.development`). If unset, it defaults to `http://127.0.0.1:5001`.
 
+It also requires Supabase auth env vars:
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_PUBLISHABLE_KEY`
+
 ## API
 
 The backend is intentionally small and exposes these endpoints:
 
 - `GET /api/health`
   - Returns: `{ "status": "healthy", "message": "Backend is running" }`
-- `GET /api/auth/status`
-  - Returns: `{ "enabled": true|false }`
-- `POST /api/auth/login`
-  - Body: `{ "username": "...", "password": "..." }`
-  - Returns: `{ "token": "...", "expires_in_seconds": 604800 }`
+- `GET /api/me/workspaces`
+  - Requires:
+    - `Authorization: Bearer <supabase_access_token>`
+  - Returns current user's workspace memberships and a default workspace:
+    ```json
+    {
+      "workspaces": [
+        {
+          "id": "…",
+          "name": "…",
+          "created_at": "…",
+          "role": "owner|admin|analyst|viewer",
+          "membership_created_at": "…"
+        }
+      ],
+      "default_workspace_id": "…"
+    }
+    ```
+- `POST /api/me/workspaces`
+  - Requires:
+    - `Authorization: Bearer <supabase_access_token>`
+  - Body:
+    ```json
+    { "name": "My Workspace" }
+    ```
+  - Returns created workspace:
+    ```json
+    {
+      "workspace": {
+        "id": "…",
+        "name": "…",
+        "created_at": "…",
+        "role": "owner"
+      }
+    }
+    ```
 - `GET /api/report/<campaign_id>`
+  - Requires:
+    - `Authorization: Bearer <supabase_access_token>`
+    - `X-Workspace-Id: <workspace_uuid>`
+    - Workspace role: `owner`, `admin`, or `analyst`
   - Returns a normalized QA report:
     ```json
     {

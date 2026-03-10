@@ -3,6 +3,8 @@ from flask_cors import CORS
 from dotenv import load_dotenv
 import os
 import hmac
+import requests
+from uuid import UUID
 from itsdangerous import URLSafeTimedSerializer, BadSignature, BadTimeSignature, SignatureExpired
 
 load_dotenv()
@@ -11,7 +13,7 @@ app = Flask(__name__)
 CORS(
     app,
     resources={r"/api/*": {"origins": "*"}},
-    allow_headers=["Content-Type", "Authorization"],
+    allow_headers=["Content-Type", "Authorization", "X-Workspace-Id"],
     methods=["GET", "POST", "OPTIONS"],
 )
 
@@ -39,6 +41,22 @@ AUTH_ALLOWLIST = {
     "/api/auth/status",
     "/api/auth/login",
 }
+
+SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").rstrip("/")
+SUPABASE_SECRET_KEY = (
+    os.getenv("SUPABASE_SECRET_KEY")
+    or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    or ""
+)
+REPORT_RUN_ALLOWED_ROLES = {"owner", "admin", "analyst"}
+
+
+def _is_valid_uuid(value):
+    try:
+        UUID(str(value))
+        return True
+    except (ValueError, TypeError):
+        return False
 
 
 def _get_bearer_token():
@@ -70,6 +88,203 @@ def _is_authenticated():
         return False
 
 
+def _verify_supabase_token():
+    if not SUPABASE_URL or not SUPABASE_SECRET_KEY:
+        return None, "Supabase auth is not configured on backend."
+
+    token = _get_bearer_token()
+    if not token:
+        return None, "Missing bearer token."
+
+    try:
+        response = requests.get(
+            f"{SUPABASE_URL}/auth/v1/user",
+            headers={
+                "apikey": SUPABASE_SECRET_KEY,
+                "Authorization": f"Bearer {token}",
+            },
+            timeout=10,
+        )
+    except requests.RequestException:
+        return None, "Failed to validate Supabase token."
+
+    if response.status_code in (401, 403):
+        return None, "Invalid or expired Supabase token."
+    if not response.ok:
+        return None, "Failed to validate Supabase token."
+
+    try:
+        user = response.json()
+    except ValueError:
+        return None, "Unexpected Supabase auth response."
+
+    user_id = user.get("id")
+    if not user_id:
+        return None, "Token missing subject."
+
+    return {"sub": user_id, "email": user.get("email")}, None
+
+
+def _check_workspace_membership(workspace_id, user_id):
+    if not SUPABASE_URL or not SUPABASE_SECRET_KEY:
+        return None, "Supabase server credentials are not configured on backend."
+
+    if not _is_valid_uuid(workspace_id):
+        return None, "Invalid workspace id format."
+
+    response, request_error = _supabase_rest_request(
+        method="GET",
+        table="workspace_members",
+        params={
+            "select": "workspace_id,user_id,role",
+            "workspace_id": f"eq.{workspace_id}",
+            "user_id": f"eq.{user_id}",
+            "limit": 1,
+        },
+    )
+    if request_error:
+        return None, request_error
+
+    if not response.ok:
+        return None, "Workspace membership check failed."
+
+    try:
+        rows = response.json()
+    except ValueError:
+        return None, "Unexpected response from workspace membership check."
+
+    if not rows:
+        return None, None
+
+    membership = rows[0]
+    return membership, None
+
+
+def _supabase_rest_request(method, table, params=None, json_payload=None):
+    if not SUPABASE_URL or not SUPABASE_SECRET_KEY:
+        return None, "Supabase server credentials are not configured on backend."
+
+    try:
+        response = requests.request(
+            method=method,
+            url=f"{SUPABASE_URL}/rest/v1/{table}",
+            params=params,
+            json=json_payload,
+            headers={
+                "apikey": SUPABASE_SECRET_KEY,
+                "Authorization": f"Bearer {SUPABASE_SECRET_KEY}",
+                "Content-Type": "application/json",
+                "Prefer": "return=representation",
+            },
+            timeout=10,
+        )
+        return response, None
+    except requests.RequestException:
+        return None, f"Supabase request failed for {table}."
+
+
+def _authorize_workspace_request(required_roles=None):
+    workspace_id = (request.headers.get("X-Workspace-Id") or "").strip()
+    if not workspace_id:
+        return None, None, None, (jsonify({"error": "Missing X-Workspace-Id header"}), 400)
+
+    token_payload, token_error = _verify_supabase_token()
+    if token_error:
+        return None, None, None, (jsonify({"error": token_error}), 401)
+
+    user_id = token_payload.get("sub")
+    membership, membership_error = _check_workspace_membership(workspace_id, user_id)
+    if membership_error:
+        return None, None, None, (jsonify({"error": membership_error}), 500)
+    if not membership:
+        return None, None, None, (jsonify({"error": "Forbidden: workspace access denied"}), 403)
+
+    membership_role = membership.get("role")
+    if required_roles and membership_role not in required_roles:
+        return (
+            None,
+            None,
+            None,
+            (
+                jsonify(
+                    {
+                        "error": "Forbidden: insufficient workspace role",
+                        "required_roles": sorted(required_roles),
+                        "current_role": membership_role,
+                    }
+                ),
+                403,
+            ),
+        )
+
+    return workspace_id, user_id, membership, None
+
+
+def _get_user_workspaces(user_id):
+    memberships_response, memberships_error = _supabase_rest_request(
+        method="GET",
+        table="workspace_members",
+        params={
+            "select": "workspace_id,role,created_at",
+            "user_id": f"eq.{user_id}",
+            "order": "created_at.asc",
+        },
+    )
+    if memberships_error:
+        return None, memberships_error
+    if not memberships_response.ok:
+        return None, "Failed to load workspace memberships."
+
+    try:
+        memberships = memberships_response.json()
+    except ValueError:
+        return None, "Unexpected memberships response from Supabase."
+
+    if not memberships:
+        return [], None
+
+    workspace_ids = [row.get("workspace_id") for row in memberships if row.get("workspace_id")]
+    if not workspace_ids:
+        return [], None
+
+    in_filter = ",".join(workspace_ids)
+    workspaces_response, workspaces_error = _supabase_rest_request(
+        method="GET",
+        table="workspaces",
+        params={
+            "select": "id,name,created_at",
+            "id": f"in.({in_filter})",
+        },
+    )
+    if workspaces_error:
+        return None, workspaces_error
+    if not workspaces_response.ok:
+        return None, "Failed to load workspaces."
+
+    try:
+        workspaces_rows = workspaces_response.json()
+    except ValueError:
+        return None, "Unexpected workspaces response from Supabase."
+
+    workspaces_by_id = {row.get("id"): row for row in workspaces_rows}
+    merged = []
+    for membership in memberships:
+        workspace_id = membership.get("workspace_id")
+        workspace = workspaces_by_id.get(workspace_id)
+        if not workspace:
+            continue
+        merged.append(
+            {
+                "id": workspace.get("id"),
+                "name": workspace.get("name"),
+                "created_at": workspace.get("created_at"),
+                "role": membership.get("role"),
+                "membership_created_at": membership.get("created_at"),
+            }
+        )
+    return merged, None
+
+
 @app.before_request
 def require_auth():
     if not AUTH_ENABLED:
@@ -82,6 +297,10 @@ def require_auth():
         return None
 
     if request.path in AUTH_ALLOWLIST:
+        return None
+
+    # Supabase-protected endpoints are validated inside their handlers.
+    if (request.path.startswith("/api/report/") or request.path.startswith("/api/me/")) and SUPABASE_URL:
         return None
 
     if _is_authenticated():
@@ -125,12 +344,90 @@ def auth_login():
     return jsonify({"token": token, "expires_in_seconds": TOKEN_MAX_AGE_SECONDS})
 
 
+@app.route("/api/me/workspaces", methods=["GET"])
+def get_my_workspaces():
+    token_payload, token_error = _verify_supabase_token()
+    if token_error:
+        return jsonify({"error": token_error}), 401
+
+    user_id = token_payload.get("sub")
+    workspaces, workspace_error = _get_user_workspaces(user_id)
+    if workspace_error:
+        return jsonify({"error": workspace_error}), 500
+
+    default_workspace_id = workspaces[0]["id"] if workspaces else None
+    return jsonify({"workspaces": workspaces, "default_workspace_id": default_workspace_id})
+
+
+@app.route("/api/me/workspaces", methods=["POST"])
+def create_my_workspace():
+    token_payload, token_error = _verify_supabase_token()
+    if token_error:
+        return jsonify({"error": token_error}), 401
+
+    user_id = token_payload.get("sub")
+    existing_workspaces, existing_error = _get_user_workspaces(user_id)
+    if existing_error:
+        return jsonify({"error": existing_error}), 500
+    if existing_workspaces:
+        return jsonify({"workspace": existing_workspaces[0], "created": False}), 200
+
+    payload = request.get_json(silent=True) or {}
+    name = (payload.get("name") or "").strip()
+    if not name:
+        name = "My Workspace"
+    if len(name) > 100:
+        return jsonify({"error": "Workspace name must be 100 characters or fewer."}), 400
+
+    response, create_error = _supabase_rest_request(
+        method="POST",
+        table="workspaces",
+        params={"select": "id,name,created_at", "limit": 1},
+        json_payload={"name": name, "created_by": user_id},
+    )
+    if create_error:
+        return jsonify({"error": create_error}), 500
+    if not response.ok:
+        return jsonify({"error": "Failed to create workspace."}), 500
+
+    try:
+        rows = response.json()
+    except ValueError:
+        return jsonify({"error": "Unexpected create workspace response."}), 500
+
+    created_workspace = rows[0] if rows else None
+    if not created_workspace:
+        return jsonify({"error": "Workspace created but response was empty."}), 500
+
+    # Membership is created by DB trigger; return role as owner for immediate UI consistency.
+    return jsonify(
+        {
+            "workspace": {
+                "id": created_workspace.get("id"),
+                "name": created_workspace.get("name"),
+                "created_at": created_workspace.get("created_at"),
+                "role": "owner",
+            },
+            "created": True,
+        }
+    ), 201
+
+
 @app.route('/api/report/<campaign_id>', methods=['GET'])
 def get_campaign_report(campaign_id):
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=REPORT_RUN_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+
     if not client:
         return jsonify({"error": "Meta Client not initialized. Check server logs/env vars."}), 500
         
-    print(f"Fetching report for {campaign_id}...")
+    print(
+        f"Fetching report for {campaign_id} "
+        f"(workspace: {workspace_id}, user: {user_id}, role: {membership.get('role')})..."
+    )
     
     # Fetch all data in parallel could be better, but sequential is fine for MVP
     campaign_data = client.get_campaign_details(campaign_id)

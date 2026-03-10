@@ -3,3 +3,4 @@ facebook_business
 python-dotenv
 flask-cors
 gunicorn
+requests
