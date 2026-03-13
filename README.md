@@ -42,6 +42,11 @@ Provide these env vars (the backend uses `python-dotenv` to load them):
 - `META_APP_SECRET`
 - `SUPABASE_URL` (required for tenant enforcement on `/api/report/*`)
 - `SUPABASE_SECRET_KEY` (required for workspace membership checks)
+- `OPENAI_API_KEY` (required only for Google planner when provider is `openai`)
+- `OPENAI_MODEL` (optional, default: `gpt-5`)
+- `GEMINI_API_KEY` (required only for Google planner when provider is `gemini`)
+- `GEMINI_MODEL` (optional, default: `gemini-3-flash-preview`)
+- `LLM_PROVIDER` (optional default provider for Google planner: `gemini` or `openai`)
 - `ACCESS_USER` (optional): username for basic app access
 - `ACCESS_PASS` (optional): password for basic app access
 
@@ -172,6 +177,68 @@ The backend is intentionally small and exposes these endpoints:
       ]
     }
     ```
+- `POST /api/google/autofill`
+  - Requires:
+    - `Authorization: Bearer <supabase_access_token>`
+    - `X-Workspace-Id: <workspace_uuid>`
+    - Workspace role: `owner`, `admin`, or `analyst`
+  - Body:
+    ```json
+    {
+      "provider": "gemini|openai",
+      "model": "optional-model-name",
+      "website_url": "https://example.com",
+      "advertiser_description": "",
+      "services_or_products": [],
+      "competitors": []
+    }
+    ```
+  - Returns:
+    ```json
+    {
+      "provider": "gemini",
+      "model": "gemini-3-flash-preview",
+      "autofill": {
+        "advertiser_description": "...",
+        "services_or_products": [],
+        "competitors": []
+      },
+      "website_context": []
+    }
+    ```
+- `POST /api/google/plan`
+  - Requires:
+    - `Authorization: Bearer <supabase_access_token>`
+    - `X-Workspace-Id: <workspace_uuid>`
+    - Workspace role: `owner`, `admin`, or `analyst`
+  - Body:
+    ```json
+    {
+      "provider": "gemini|openai",
+      "model": "optional-model-name",
+      "use_web_search": true,
+      "advertiser_name": "Acme",
+      "website_url": "https://example.com",
+      "advertiser_description": "",
+      "geo": "New Zealand",
+      "language": "English",
+      "currency": "NZD",
+      "conversion_goal": "Leads",
+      "budget_range": "",
+      "services_or_products": [],
+      "competitors": []
+    }
+    ```
+  - Returns:
+    ```json
+    {
+      "provider": "gemini",
+      "model": "gemini-3-flash-preview",
+      "warnings": [],
+      "plan": {},
+      "website_context": []
+    }
+    ```
 
 ## Deployment
 
@@ -187,6 +254,7 @@ There are a few local scripts at repo root (`debug_ad.py`, `debug_ad_deep.py`, `
 
 - If the backend responds with `Meta Client not initialized`, confirm your Meta env vars are set and visible to the process.
 - If `/api/report/*` or `/api/me/*` returns Supabase configuration errors, confirm `SUPABASE_URL` + `SUPABASE_SECRET_KEY` are configured on backend.
+- If Google planner fails with missing API key errors, configure `GEMINI_API_KEY` or `OPENAI_API_KEY` based on selected provider.
 - Render free tier may spin down after inactivity; the first request can be slow.
 
 ## Security

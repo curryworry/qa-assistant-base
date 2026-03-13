@@ -18,6 +18,7 @@ The app is now multi-tenant by workspace:
 - Backend validates Supabase bearer tokens.
 - Report execution requires workspace membership and allowed role.
 - Frontend auto-loads or auto-creates the user's first workspace.
+- Google campaign planning workflow is available under a dedicated frontend section and backend provider module.
 
 ## Quick Local Start
 

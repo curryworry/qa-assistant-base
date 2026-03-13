@@ -48,11 +48,25 @@ Design approach:
 - Backend performs heavy normalization.
 - Frontend focuses on structured display and QA readability.
 
+### `frontend/src/components/GooglePlanner.jsx` (Google Campaign Planning UI)
+
+Role:
+- Form workflow for Google campaign planning inputs
+- Calls backend Google planner APIs:
+  - `POST /api/google/autofill`
+  - `POST /api/google/plan`
+- Renders generated plan summaries, campaign/ad group structure, and warnings
+
+Design approach:
+- Reuses existing auth/workspace model from app shell.
+- Keeps Google-specific workflow isolated from Meta report views.
+
 ## UI and Styling
 
 - Uses Tailwind utility classes and shadcn-style primitives (`Button`, `Card`, `Input`, etc.).
 - Navigation and report views are split into dashboard-style sections.
 - Includes responsive layout behavior for desktop and smaller screens.
+- App navigation now includes a dedicated `Google Planner` view.
 
 ## Data Flow
 

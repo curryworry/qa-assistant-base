@@ -32,6 +32,11 @@ Backend expectations:
    - `META_APP_SECRET`
    - `SUPABASE_URL`
    - `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`)
+   - `GEMINI_API_KEY` (if using Gemini for Google planner)
+   - `GEMINI_MODEL` (optional)
+   - `OPENAI_API_KEY` (if using OpenAI for Google planner)
+   - `OPENAI_MODEL` (optional)
+   - `LLM_PROVIDER` (optional default: `gemini` or `openai`)
    - `ACCESS_USER` (optional)
    - `ACCESS_PASS` (optional)
 3. Deploy and keep the backend URL (example: `https://qa-assistant-backend.onrender.com`).

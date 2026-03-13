@@ -27,6 +27,8 @@ Main responsibilities:
   - `GET /api/me/workspaces`
   - `POST /api/me/workspaces`
   - `GET /api/report/<campaign_id>`
+  - `POST /api/google/autofill`
+  - `POST /api/google/plan`
 
 Authorization flow for report requests:
 1. Read `Authorization: Bearer <supabase_access_token>`
@@ -81,3 +83,17 @@ The backend acts as a facade over Meta API complexity:
 3. Preserve robust defaults to avoid client crashes with incomplete entities.
 
 This keeps frontend rendering logic simple and resilient.
+
+## Google Planner Provider
+
+Location:
+- `backend/google_planner/llm_planner.py`
+- `backend/google_planner/website_ingest.py`
+- `backend/google_planner/prompt_loader.py`
+- `backend/google_planner/prompts/*.txt`
+
+Behavior:
+- Supports prompt-driven Google Ads campaign plan generation.
+- Supports AI autofill for advertiser description/services/competitors from website context.
+- Supports `gemini` and `openai` providers with provider-specific search/tool behavior.
+- Enforces strict output shape validation before returning to frontend.

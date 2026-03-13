@@ -18,6 +18,11 @@ CORS(
 )
 
 from meta_client import MetaClient
+from google_planner.llm_planner import (
+    PlanValidationError as GooglePlanValidationError,
+    autofill_fields_from_url,
+    generate_campaign_plan,
+)
 
 # Placeholder for client - will be initialized per request or globally if token is static
 # Ideally pass token from frontend or headers, but for MVP we use env var
@@ -64,6 +69,27 @@ def _get_bearer_token():
     if auth_header.startswith("Bearer "):
         return auth_header[len("Bearer ") :].strip()
     return ""
+
+
+def _default_google_provider():
+    provider = (os.getenv("LLM_PROVIDER") or "gemini").strip().lower()
+    if provider not in {"gemini", "openai"}:
+        return "gemini"
+    return provider
+
+
+def _default_google_model(provider):
+    if provider == "openai":
+        return (os.getenv("OPENAI_MODEL") or "gpt-5").strip()
+    return (os.getenv("GEMINI_MODEL") or "gemini-3-flash-preview").strip()
+
+
+def _normalize_string_list(value):
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str):
+        return [line.strip() for line in value.splitlines() if line.strip()]
+    return []
 
 
 def _is_authenticated():
@@ -300,7 +326,11 @@ def require_auth():
         return None
 
     # Supabase-protected endpoints are validated inside their handlers.
-    if (request.path.startswith("/api/report/") or request.path.startswith("/api/me/")) and SUPABASE_URL:
+    if (
+        request.path.startswith("/api/report/")
+        or request.path.startswith("/api/me/")
+        or request.path.startswith("/api/google/")
+    ) and SUPABASE_URL:
         return None
 
     if _is_authenticated():
@@ -455,6 +485,115 @@ def get_campaign_report(campaign_id):
     }
     
     return jsonify(report)
+
+
+@app.route("/api/google/autofill", methods=["POST"])
+def google_autofill():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=REPORT_RUN_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+
+    payload = request.get_json(silent=True) or {}
+    provider = (payload.get("provider") or _default_google_provider()).strip().lower()
+    if provider not in {"gemini", "openai"}:
+        return jsonify({"error": "provider must be either 'gemini' or 'openai'"}), 400
+
+    model = (payload.get("model") or _default_google_model(provider)).strip()
+    website_url = (payload.get("website_url") or "").strip()
+    advertiser_description = payload.get("advertiser_description") or ""
+    services_or_products = _normalize_string_list(payload.get("services_or_products"))
+    competitors = _normalize_string_list(payload.get("competitors"))
+
+    print(
+        f"Google autofill requested "
+        f"(workspace: {workspace_id}, user: {user_id}, role: {membership.get('role')}, provider: {provider})"
+    )
+
+    try:
+        autofilled, website_context = autofill_fields_from_url(
+            provider=provider,
+            model=model,
+            website_url=website_url,
+            advertiser_description=advertiser_description,
+            services_or_products=services_or_products,
+            competitors=competitors,
+        )
+    except GooglePlanValidationError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Google autofill failed: {e}"}), 500
+
+    return jsonify(
+        {
+            "provider": provider,
+            "model": model,
+            "autofill": autofilled,
+            "website_context": website_context,
+        }
+    )
+
+
+@app.route("/api/google/plan", methods=["POST"])
+def google_plan():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=REPORT_RUN_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+
+    payload = request.get_json(silent=True) or {}
+    provider = (payload.get("provider") or _default_google_provider()).strip().lower()
+    if provider not in {"gemini", "openai"}:
+        return jsonify({"error": "provider must be either 'gemini' or 'openai'"}), 400
+
+    model = (payload.get("model") or _default_google_model(provider)).strip()
+    use_web_search = bool(payload.get("use_web_search", True))
+    request_payload = {
+        "advertiser_name": (payload.get("advertiser_name") or "").strip(),
+        "website_url": (payload.get("website_url") or "").strip(),
+        "advertiser_description": (payload.get("advertiser_description") or "").strip(),
+        "geo": (payload.get("geo") or "New Zealand").strip(),
+        "language": (payload.get("language") or "English").strip(),
+        "currency": (payload.get("currency") or "NZD").strip(),
+        "conversion_goal": (payload.get("conversion_goal") or "Leads").strip(),
+        "budget_range": (payload.get("budget_range") or "").strip(),
+        "services_or_products": _normalize_string_list(payload.get("services_or_products")),
+        "competitors": _normalize_string_list(payload.get("competitors")),
+    }
+
+    if not request_payload["advertiser_name"]:
+        return jsonify({"error": "advertiser_name is required"}), 400
+    if not request_payload["website_url"] and not request_payload["advertiser_description"]:
+        return jsonify({"error": "Provide at least website_url or advertiser_description"}), 400
+
+    print(
+        f"Google campaign plan requested "
+        f"(workspace: {workspace_id}, user: {user_id}, role: {membership.get('role')}, provider: {provider})"
+    )
+
+    try:
+        plan, website_context, warnings = generate_campaign_plan(
+            request=request_payload,
+            provider=provider,
+            model=model,
+            use_web_search=use_web_search,
+        )
+    except GooglePlanValidationError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Google campaign plan failed: {e}"}), 500
+
+    return jsonify(
+        {
+            "provider": provider,
+            "model": model,
+            "warnings": warnings,
+            "plan": plan,
+            "website_context": website_context,
+        }
+    )
 
 if __name__ == '__main__':
     app.run(debug=True, port=5001)
