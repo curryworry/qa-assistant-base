@@ -1,0 +1,16 @@
+Build a Google Ads Search campaign plan using the following advertiser inputs. Follow the system instructions and output contract strictly.
+
+INPUTS:
+- advertiser_name: {{ADVERTISER_NAME}}
+- website_url: {{WEBSITE_URL}}
+- advertiser_description: {{ADVERTISER_DESCRIPTION}}
+- conversion_goal: {{CONVERSION_GOAL}}
+- budget_range: {{BUDGET_RANGE}}
+- geo: {{GEO}}
+- language: {{LANGUAGE}}
+- currency: {{CURRENCY}}
+- services_or_products: {{SERVICES_OR_PRODUCTS}}
+- competitors: {{COMPETITORS}}
+
+WEBSITE EXTRACTED CONTEXT (JSON):
+{{WEBSITE_CONTEXT_JSON}}

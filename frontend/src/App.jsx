@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import CampaignReport from '@/components/CampaignReport'
+import GooglePlanner from '@/components/GooglePlanner'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
 
 const navItems = [
@@ -28,6 +29,7 @@ const navItems = [
   { id: 'combined', label: 'Combined', icon: Layers },
   { id: 'adsets', label: 'Ad Sets', icon: ListChecks },
   { id: 'ads', label: 'Ads', icon: Megaphone },
+  { id: 'google-planner', label: 'Google Planner', icon: FileBarChart2 },
   { id: 'reports', label: 'Reports', icon: FileBarChart2 },
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
@@ -284,6 +286,7 @@ function App() {
   }
 
   const resolvedView = activeView === 'dashboard' ? 'combined' : activeView
+  const isMetaView = resolvedView !== 'google-planner'
 
   if (authLoading) {
     return (
@@ -434,27 +437,31 @@ function App() {
                     ))}
                   </select>
                 </div>
-                <div className="relative min-w-[320px] flex-1 lg:w-[360px] lg:flex-none">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <Input
-                    type="text"
-                    placeholder="Enter Campaign or Ad Set ID"
-                    value={campaignId}
-                    onChange={(e) => setCampaignId(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') fetchReport()
-                    }}
-                    className="h-11 border-slate-300 bg-white pl-10"
-                  />
-                </div>
+                {isMetaView ? (
+                  <div className="relative min-w-[320px] flex-1 lg:w-[360px] lg:flex-none">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <Input
+                      type="text"
+                      placeholder="Enter Campaign or Ad Set ID"
+                      value={campaignId}
+                      onChange={(e) => setCampaignId(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') fetchReport()
+                      }}
+                      className="h-11 border-slate-300 bg-white pl-10"
+                    />
+                  </div>
+                ) : null}
                 <div className="flex gap-2">
-                  <Button
-                    onClick={fetchReport}
-                    disabled={loading || !selectedWorkspaceId || !canRunReports}
-                    className="h-11 bg-blue-600 px-5 hover:bg-blue-700"
-                  >
-                    {loading ? 'Analyzing...' : 'Generate Report'}
-                  </Button>
+                  {isMetaView ? (
+                    <Button
+                      onClick={fetchReport}
+                      disabled={loading || !selectedWorkspaceId || !canRunReports}
+                      className="h-11 bg-blue-600 px-5 hover:bg-blue-700"
+                    >
+                      {loading ? 'Analyzing...' : 'Generate Report'}
+                    </Button>
+                  ) : null}
                   <Button
                     type="button"
                     variant="outline"
@@ -468,9 +475,6 @@ function App() {
             </div>
           </header>
 
-          {error ? (
-            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
-          ) : null}
           {workspaceError ? (
             <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
               {workspaceError}
@@ -482,7 +486,27 @@ function App() {
             </div>
           ) : null}
 
-          <CampaignReport data={reportData} view={resolvedView} />
+          {resolvedView === 'google-planner' ? (
+            <GooglePlanner
+              apiUrl={API_URL}
+              accessToken={session?.access_token || ''}
+              workspaceId={selectedWorkspaceId}
+              canRunReports={canRunReports}
+              onSessionExpired={() => {
+                logout()
+                setAuthError('Session expired. Please sign in again with email OTP.')
+              }}
+            />
+          ) : (
+            <>
+              {error ? (
+                <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  {error}
+                </div>
+              ) : null}
+              <CampaignReport data={reportData} view={resolvedView} />
+            </>
+          )}
         </main>
       </div>
     </div>

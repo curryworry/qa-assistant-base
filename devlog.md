@@ -136,3 +136,20 @@ When adding a new entry:
 ## Notes
 - Branch history indicates feature work often landed via intermediate branches (for example `claude/peaceful-mendel`, `claude/practical-hugle`, `claude/hopeful-tesla`) and then merged into `main`.
 - For future updates, prefer adding one devlog entry per commit or per cohesive uncommitted change set.
+
+## Integration Work In Progress (Branch: `codex/google-ads-integration`)
+
+### 2026-03-10 (uncommitted)
+- What:
+  - Added Google planner provider module under `backend/google_planner/` by porting planner, crawler, and prompt-loader logic from `google-ads-generator`.
+  - Added Google planner prompt templates under `backend/google_planner/prompts/`.
+  - Added backend endpoints:
+    - `POST /api/google/autofill`
+    - `POST /api/google/plan`
+  - Reused existing workspace authorization (`owner|admin|analyst`) for Google planner endpoints.
+  - Added frontend Google planner workflow in `frontend/src/components/GooglePlanner.jsx`.
+  - Added `Google Planner` view to app navigation and wired conditional rendering in `frontend/src/App.jsx`.
+  - Updated backend dependencies for planner flow (`openai`, `google-genai`, `beautifulsoup4`).
+  - Updated docs (`README.md`, `DEPLOYMENT.md`, `documentation/*`) for Google planner env vars and API surfaces.
+- Why:
+  - Integrate planning capability first (without campaign creation) while preserving existing QA app auth/workspace architecture and minimizing risk to Meta functionality.
