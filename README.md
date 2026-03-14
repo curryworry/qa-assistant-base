@@ -177,6 +177,34 @@ The backend is intentionally small and exposes these endpoints:
       ]
     }
     ```
+  - Also returns:
+    - `rule_violations`: current violation list for evaluated entities
+    - `rule_evaluation_meta`: evaluation timestamps (`last_run_at`, `next_run_at`)
+
+- Rule Engine (Meta)
+  - `GET /api/meta/rules/fields`
+    - Returns available fields/operators for rule builder.
+  - `GET /api/meta/rules`
+    - Returns rules for the current workspace.
+  - `POST /api/meta/rules`
+    - Creates a rule (`owner/admin`).
+  - `POST /api/meta/rules/<rule_id>`
+    - Updates a rule (`owner/admin`).
+  - `DELETE /api/meta/rules/<rule_id>`
+    - Hard-deletes a rule and related overrides/suppressions/violations (`owner/admin`).
+  - `POST /api/meta/rules/<rule_id>/toggle`
+    - Enables/disables a rule (`owner/admin`).
+  - `POST /api/meta/rules/evaluate`
+    - Forced evaluation now (requires `campaign_id`, `owner/admin`).
+  - `GET /api/meta/violations`
+    - Returns current violation snapshot for Dashboard.
+  - `POST /api/meta/violations/action`
+    - Applies `dismiss`, `snooze`, `reset`, or `override` actions (`owner/admin`).
+  - `GET /api/meta/accounts`
+    - Lists accessible Meta ad accounts plus currently selected account ids.
+  - `POST /api/meta/accounts/selection`
+    - Saves selected account ids that should be included in rule evaluation (`owner/admin`).
+    - Requires at least one selected account.
 - `POST /api/google/autofill`
   - Requires:
     - `Authorization: Bearer <supabase_access_token>`

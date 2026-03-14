@@ -8,6 +8,8 @@ import {
   Settings,
   Search,
   Lock,
+  ShieldAlert,
+  BriefcaseBusiness,
 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -22,6 +24,9 @@ import {
 import { Input } from '@/components/ui/input'
 import CampaignReport from '@/components/CampaignReport'
 import GooglePlanner from '@/components/GooglePlanner'
+import RulesManager from '@/components/RulesManager'
+import ViolationsDashboard from '@/components/ViolationsDashboard'
+import AccountManagement from '@/components/AccountManagement'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
 
 const navItems = [
@@ -30,6 +35,8 @@ const navItems = [
   { id: 'adsets', label: 'Ad Sets', icon: ListChecks },
   { id: 'ads', label: 'Ads', icon: Megaphone },
   { id: 'google-planner', label: 'Google Planner', icon: FileBarChart2 },
+  { id: 'account-management', label: 'Account Management', icon: BriefcaseBusiness },
+  { id: 'rules', label: 'Rules', icon: ShieldAlert },
   { id: 'reports', label: 'Reports', icon: FileBarChart2 },
   { id: 'settings', label: 'Settings', icon: Settings },
 ]
@@ -62,6 +69,7 @@ function App() {
     [workspaces, selectedWorkspaceId]
   )
   const canRunReports = Boolean(selectedWorkspace && REPORT_RUN_ALLOWED_ROLES.has(selectedWorkspace.role))
+  const canEditRules = Boolean(selectedWorkspace && ['owner', 'admin'].includes(selectedWorkspace.role))
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -285,7 +293,7 @@ function App() {
     }
   }
 
-  const resolvedView = activeView === 'dashboard' ? 'combined' : activeView
+  const resolvedView = activeView
   const isMetaView = resolvedView !== 'google-planner'
 
   if (authLoading) {
@@ -492,6 +500,40 @@ function App() {
               accessToken={session?.access_token || ''}
               workspaceId={selectedWorkspaceId}
               canRunReports={canRunReports}
+              onSessionExpired={() => {
+                logout()
+                setAuthError('Session expired. Please sign in again with email OTP.')
+              }}
+            />
+          ) : resolvedView === 'dashboard' ? (
+            <ViolationsDashboard
+              apiUrl={API_URL}
+              accessToken={session?.access_token || ''}
+              workspaceId={selectedWorkspaceId}
+              canEdit={canEditRules}
+              campaignId={campaignId}
+              onSessionExpired={() => {
+                logout()
+                setAuthError('Session expired. Please sign in again with email OTP.')
+              }}
+            />
+          ) : resolvedView === 'account-management' ? (
+            <AccountManagement
+              apiUrl={API_URL}
+              accessToken={session?.access_token || ''}
+              workspaceId={selectedWorkspaceId}
+              canEdit={canEditRules}
+              onSessionExpired={() => {
+                logout()
+                setAuthError('Session expired. Please sign in again with email OTP.')
+              }}
+            />
+          ) : resolvedView === 'rules' ? (
+            <RulesManager
+              apiUrl={API_URL}
+              accessToken={session?.access_token || ''}
+              workspaceId={selectedWorkspaceId}
+              canEdit={canEditRules}
               onSessionExpired={() => {
                 logout()
                 setAuthError('Session expired. Please sign in again with email OTP.')

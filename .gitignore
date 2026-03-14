@@ -9,3 +9,4 @@ frontend/.env.development
 .DS_Store
 *.pyc
 .env*
+backend/data/rule_engine_store.json
