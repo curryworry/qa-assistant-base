@@ -42,6 +42,7 @@ Provide these env vars (the backend uses `python-dotenv` to load them):
 - `META_APP_SECRET`
 - `SUPABASE_URL` (required for tenant enforcement on `/api/report/*`)
 - `SUPABASE_SECRET_KEY` (required for workspace membership checks)
+- `RULE_STORE_BACKEND` (optional: `supabase` or `json`, default: `supabase`)
 - `OPENAI_API_KEY` (required only for Google planner when provider is `openai`)
 - `OPENAI_MODEL` (optional, default: `gpt-5`)
 - `GEMINI_API_KEY` (required only for Google planner when provider is `gemini`)
@@ -53,6 +54,18 @@ Provide these env vars (the backend uses `python-dotenv` to load them):
 If either `ACCESS_USER` or `ACCESS_PASS` is set, login is enabled and both values must be configured.
 
 You can set them in your shell, or in a local dotenv file (see `backend/.env`).
+
+#### Rule Engine storage backend
+
+Rule engine state is designed to run from Supabase for multi-user deployments.
+
+1. Run SQL schema setup in Supabase:
+   - `documentation/SUPABASE_RULE_ENGINE_SCHEMA.sql`
+2. (Optional) migrate existing local JSON state:
+   - `python3 backend/scripts/migrate_rule_engine_state_to_supabase.py`
+3. Ensure `RULE_STORE_BACKEND=supabase` (default).
+
+If Supabase rule table is unavailable, backend falls back to local JSON store to avoid runtime breakage.
 
 ### 2) Frontend
 
