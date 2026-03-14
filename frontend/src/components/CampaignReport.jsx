@@ -4,6 +4,18 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
+import {
+  formatAgeTargeting,
+  formatBidStrategy,
+  formatBuyingType,
+  formatCallToAction,
+  formatDestinationType,
+  formatGenderTargeting,
+  formatInterests,
+  formatObjective,
+  formatOptimizationGoal,
+  formatStatusLabel,
+} from '@/lib/metaDisplay'
 
 const RENDER_REFERENCE_MS = Date.now()
 
@@ -25,20 +37,21 @@ const formatAddons = (ad) => {
 const normalizeStatus = (status) => {
   if (!status) return null
   const value = status.toString().toUpperCase()
+  const label = formatStatusLabel(value)
 
   if (['ACTIVE', 'IN_PROCESS', 'PENDING_REVIEW'].includes(value)) {
-    return { label: value.replaceAll('_', ' '), tone: 'active' }
+    return { label, tone: 'active' }
   }
 
   if (['PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED'].includes(value)) {
-    return { label: value.replaceAll('_', ' '), tone: 'paused' }
+    return { label, tone: 'paused' }
   }
 
   if (['DELETED', 'ARCHIVED'].includes(value)) {
-    return { label: value, tone: 'inactive' }
+    return { label, tone: 'inactive' }
   }
 
-  return { label: value.replaceAll('_', ' '), tone: 'neutral' }
+  return { label, tone: 'neutral' }
 }
 
 const isFutureDate = (dateValue, referenceMs = RENDER_REFERENCE_MS) => {
@@ -57,15 +70,15 @@ const badgeVariant = (tone) => {
 
 const adSetRows = [
   { label: 'ID', key: 'id' },
-  { label: 'Conversion', key: 'conversion_location' },
-  { label: 'Goal', key: 'performance_goal' },
+  { label: 'Conversion', key: 'conversion_location', formatter: formatDestinationType },
+  { label: 'Goal', key: 'performance_goal', formatter: formatOptimizationGoal },
   { label: 'Start Date', key: 'start_date' },
   { label: 'End Date', key: 'end_date', fallback: 'Ongoing' },
   { label: 'Ad Schedule', key: 'ad_schedule' },
-  { label: 'Age', key: 'age_targeting' },
-  { label: 'Gender', key: 'gender_targeting' },
+  { label: 'Age', key: 'age_targeting', formatter: formatAgeTargeting },
+  { label: 'Gender', key: 'gender_targeting', formatter: formatGenderTargeting },
   { label: 'Locations', key: 'geo_targeting', fallback: 'Default' },
-  { label: 'Interests', key: 'interest_targeting', fallback: 'None / Broad' },
+  { label: 'Interests', key: 'interest_targeting', fallback: 'None / Broad', formatter: formatInterests },
   { label: 'Placements', key: 'targeted_placements' },
 ]
 
@@ -110,7 +123,7 @@ const AdCard = ({ ad }) => {
             {ad.browser_addons_details?.call ? (
               <p>
                 <span className="font-semibold text-slate-900">Call Add-on:</span>{' '}
-                {formatText(ad.browser_addons_details.call.destination_type, 'Unknown')}
+                {formatText(formatDestinationType(ad.browser_addons_details.call.destination_type), 'Unknown')}
                 {ad.browser_addons_details.call.phone_number ? ` (${ad.browser_addons_details.call.phone_number})` : ''}
               </p>
             ) : null}
@@ -118,7 +131,7 @@ const AdCard = ({ ad }) => {
             <p><span className="font-semibold text-slate-900">Headline:</span> {formatText(ad.headline)}</p>
             <p><span className="font-semibold text-slate-900">Primary Text:</span> {formatText(ad.primary_text)}</p>
             <p><span className="font-semibold text-slate-900">Description:</span> {formatText(ad.description)}</p>
-            <p><span className="font-semibold text-slate-900">CTA:</span> {formatText(ad.call_to_action)}</p>
+            <p><span className="font-semibold text-slate-900">CTA:</span> {formatText(formatCallToAction(ad.call_to_action))}</p>
             <p>
               <span className="font-semibold text-slate-900">Link:</span>{' '}
               {ad.website_url ? (
@@ -179,10 +192,12 @@ const AdSetCard = ({ adSet, adSetAds = [], showAds }) => {
         </CardHeader>
         <CardContent>
           <div className="grid gap-0 overflow-hidden rounded-lg border border-slate-200 sm:grid-cols-2">
-            {adSetRows.map(({ label, key, fallback }) => (
+            {adSetRows.map(({ label, key, fallback, formatter }) => (
               <div key={`${adSet.id}-${key}`} className="border-b border-r border-slate-200 bg-white p-3 even:border-r-0 sm:even:border-r">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-                <p className="mt-1 whitespace-pre-wrap break-words text-base font-medium text-slate-900">{formatText(adSet[key], fallback)}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-base font-medium text-slate-900">
+                  {formatText(formatter ? formatter(adSet[key]) : adSet[key], fallback)}
+                </p>
               </div>
             ))}
           </div>
@@ -212,10 +227,12 @@ const AdSetCard = ({ adSet, adSetAds = [], showAds }) => {
             </AccordionTrigger>
             <AccordionContent className="space-y-4 pt-2">
               <div className="grid gap-0 overflow-hidden rounded-lg border border-slate-200 sm:grid-cols-2">
-                {adSetRows.map(({ label, key, fallback }) => (
+                {adSetRows.map(({ label, key, fallback, formatter }) => (
                   <div key={`${adSet.id}-${key}`} className="border-b border-r border-slate-200 bg-white p-3 even:border-r-0 sm:even:border-r">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-                    <p className="mt-1 whitespace-pre-wrap break-words text-base font-medium text-slate-900">{formatText(adSet[key], fallback)}</p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-base font-medium text-slate-900">
+                      {formatText(formatter ? formatter(adSet[key]) : adSet[key], fallback)}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -317,10 +334,10 @@ function CampaignReport({ data, view = 'combined' }) {
           </CardHeader>
           <CardContent>
             <div className="grid gap-3 sm:grid-cols-2">
-              <SummaryCell label="Buying Type" value={campaign?.buying_type} />
-              <SummaryCell label="Objective" value={campaign?.objective} />
+              <SummaryCell label="Buying Type" value={formatBuyingType(campaign?.buying_type)} />
+              <SummaryCell label="Objective" value={formatObjective(campaign?.objective)} />
               <SummaryCell label="Budget" value={`${formatText(campaign?.budget_type)} (${formatText(campaign?.budget_amount)})`} />
-              <SummaryCell label="Bid Strategy" value={campaign?.bid_strategy} />
+              <SummaryCell label="Bid Strategy" value={formatBidStrategy(campaign?.bid_strategy)} />
             </div>
           </CardContent>
         </Card>
