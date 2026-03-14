@@ -6,6 +6,7 @@ from facebook_business.adobjects.adcreative import AdCreative
 from facebook_business.adobjects.advideo import AdVideo
 from facebook_business.adobjects.page import Page
 import os
+import requests
 from urllib.parse import parse_qs, unquote, urlparse
 
 class MetaClient:
@@ -44,6 +45,7 @@ class MetaClient:
             Campaign.Field.daily_budget,
             Campaign.Field.lifetime_budget,
             Campaign.Field.bid_strategy,
+            Campaign.Field.account_id,
             'status',
             'effective_status',
             'start_time',
@@ -65,6 +67,7 @@ class MetaClient:
                 "budget_type": budget_type,
                 "budget_amount": budget_amount,
                 "bid_strategy": campaign.get('bid_strategy'),
+                "account_id": campaign.get('account_id'),
                 "status": campaign.get('effective_status') or campaign.get('status'),
                 "start_date": self._format_date(campaign.get('start_time')),
                 "end_date": self._format_date(campaign.get('stop_time')),
@@ -74,6 +77,44 @@ class MetaClient:
         except Exception as e:
             print(f"Error fetching campaign {campaign_id}: {e}")
             return {"error": str(e)}
+
+    def get_accessible_ad_accounts(self):
+        try:
+            base_url = "https://graph.facebook.com/v24.0/me/adaccounts"
+            params = {
+                "fields": "id,name,account_status,currency,timezone_name",
+                "limit": 200,
+                "access_token": self.access_token,
+            }
+            accounts = []
+            url = base_url
+            while url:
+                response = requests.get(url, params=params if url == base_url else None, timeout=20)
+                if not response.ok:
+                    return self._error_payload(
+                        Exception(f"{response.status_code} {response.text}"),
+                        "Failed to fetch accessible ad accounts",
+                    )
+                payload = response.json()
+                accounts.extend(payload.get("data", []))
+                paging = payload.get("paging", {})
+                url = paging.get("next")
+                params = None
+            return {
+                "accounts": [
+                    {
+                        "id": account.get("id"),
+                        "name": account.get("name") or account.get("id"),
+                        "account_status": account.get("account_status"),
+                        "currency": account.get("currency"),
+                        "timezone_name": account.get("timezone_name"),
+                    }
+                    for account in accounts
+                    if account.get("id")
+                ]
+            }
+        except Exception as e:
+            return self._error_payload(e, "Failed to fetch accessible ad accounts")
 
     def _format_date(self, date_str):
         if not date_str:

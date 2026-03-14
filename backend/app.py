@@ -14,7 +14,7 @@ CORS(
     app,
     resources={r"/api/*": {"origins": "*"}},
     allow_headers=["Content-Type", "Authorization", "X-Workspace-Id"],
-    methods=["GET", "POST", "OPTIONS"],
+    methods=["GET", "POST", "DELETE", "OPTIONS"],
 )
 
 from meta_client import MetaClient
@@ -23,6 +23,7 @@ from google_planner.llm_planner import (
     autofill_fields_from_url,
     generate_campaign_plan,
 )
+from rule_engine import RuleEngineStore
 
 # Placeholder for client - will be initialized per request or globally if token is static
 # Ideally pass token from frontend or headers, but for MVP we use env var
@@ -54,6 +55,9 @@ SUPABASE_SECRET_KEY = (
     or ""
 )
 REPORT_RUN_ALLOWED_ROLES = {"owner", "admin", "analyst"}
+RULE_EDIT_ALLOWED_ROLES = {"owner", "admin"}
+RULE_VIEW_ALLOWED_ROLES = {"owner", "admin", "analyst", "viewer"}
+rule_store = RuleEngineStore()
 
 
 def _is_valid_uuid(value):
@@ -330,6 +334,7 @@ def require_auth():
         request.path.startswith("/api/report/")
         or request.path.startswith("/api/me/")
         or request.path.startswith("/api/google/")
+        or request.path.startswith("/api/meta/")
     ) and SUPABASE_URL:
         return None
 
@@ -459,11 +464,27 @@ def get_campaign_report(campaign_id):
         f"(workspace: {workspace_id}, user: {user_id}, role: {membership.get('role')})..."
     )
     
-    # Fetch all data in parallel could be better, but sequential is fine for MVP
+    report, report_error = _build_meta_report(campaign_id)
+    if report_error:
+        return report_error
+
+    evaluation = rule_store.evaluate_report(
+        workspace_id=workspace_id,
+        report=report,
+        actor_id=user_id,
+        source="ingest_sync",
+    )
+    report["rule_violations"] = evaluation.get("violations", [])
+    report["rule_evaluation_meta"] = evaluation.get("meta", {})
+
+    return jsonify(report)
+
+
+def _build_meta_report(campaign_id):
     campaign_data = client.get_campaign_details(campaign_id)
     if "error" in campaign_data:
-        return jsonify(campaign_data), 400
-        
+        return None, (jsonify(campaign_data), 400)
+
     ad_sets = client.get_ad_sets(campaign_id)
     ads = client.get_ads(campaign_id)
     warnings = {}
@@ -475,16 +496,208 @@ def get_campaign_report(campaign_id):
     if isinstance(ads, dict) and ads.get("error"):
         warnings["ads"] = ads
         ads = []
-    
-    # Structure the response
+
     report = {
         "campaign": campaign_data,
         "ad_sets": ad_sets,
         "ads": ads,
         "warnings": warnings,
     }
-    
-    return jsonify(report)
+    return report, None
+
+
+@app.route("/api/meta/rules/fields", methods=["GET"])
+def get_meta_rule_fields():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_VIEW_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = (workspace_id, user_id, membership)
+    return jsonify(rule_store.get_rule_fields())
+
+
+@app.route("/api/meta/rules", methods=["GET"])
+def list_meta_rules():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_VIEW_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = (user_id, membership)
+    return jsonify({"rules": rule_store.list_rules(workspace_id)})
+
+
+@app.route("/api/meta/rules", methods=["POST"])
+def create_meta_rule():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_EDIT_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = membership
+    payload = request.get_json(silent=True) or {}
+    created = rule_store.create_rule(workspace_id=workspace_id, rule=payload, actor_id=user_id)
+    return jsonify({"rule": created}), 201
+
+
+@app.route("/api/meta/rules/<rule_id>", methods=["POST"])
+def update_meta_rule(rule_id):
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_EDIT_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = membership
+    payload = request.get_json(silent=True) or {}
+    updated, update_error = rule_store.update_rule(
+        workspace_id=workspace_id, rule_id=rule_id, patch=payload, actor_id=user_id
+    )
+    if update_error:
+        return jsonify({"error": update_error}), 404
+    return jsonify({"rule": updated})
+
+
+@app.route("/api/meta/rules/<rule_id>", methods=["DELETE"])
+def delete_meta_rule(rule_id):
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_EDIT_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = membership
+    deleted, delete_error = rule_store.delete_rule(
+        workspace_id=workspace_id,
+        rule_id=rule_id,
+        actor_id=user_id,
+    )
+    if delete_error:
+        return jsonify({"error": delete_error}), 404
+    return jsonify({"deleted": deleted, "rule_id": rule_id})
+
+
+@app.route("/api/meta/rules/<rule_id>/toggle", methods=["POST"])
+def toggle_meta_rule(rule_id):
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_EDIT_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = membership
+    payload = request.get_json(silent=True) or {}
+    enabled = bool(payload.get("enabled"))
+    updated, update_error = rule_store.update_rule(
+        workspace_id=workspace_id, rule_id=rule_id, patch={"enabled": enabled}, actor_id=user_id
+    )
+    if update_error:
+        return jsonify({"error": update_error}), 404
+    return jsonify({"rule": updated})
+
+
+@app.route("/api/meta/rules/evaluate", methods=["POST"])
+def evaluate_meta_rules_now():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_EDIT_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = membership
+    payload = request.get_json(silent=True) or {}
+    campaign_id = (payload.get("campaign_id") or "").strip()
+    if not campaign_id:
+        return jsonify({"error": "campaign_id is required for forced evaluation"}), 400
+    if not client:
+        return jsonify({"error": "Meta Client not initialized. Check server logs/env vars."}), 500
+
+    report, report_error = _build_meta_report(campaign_id)
+    if report_error:
+        return report_error
+
+    evaluation = rule_store.evaluate_report(
+        workspace_id=workspace_id,
+        report=report,
+        actor_id=user_id,
+        source="manual_forced_run",
+    )
+    return jsonify({"evaluation": evaluation, "campaign_id": campaign_id})
+
+
+@app.route("/api/meta/violations", methods=["GET"])
+def get_meta_violations():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_VIEW_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = (user_id, membership)
+    snapshot = rule_store.get_violation_snapshot(workspace_id=workspace_id)
+    return jsonify(snapshot)
+
+
+@app.route("/api/meta/accounts", methods=["GET"])
+def get_meta_accounts():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_VIEW_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = (user_id, membership)
+    if not client:
+        return jsonify({"error": "Meta Client not initialized. Check server logs/env vars."}), 500
+
+    accounts_payload = client.get_accessible_ad_accounts()
+    if accounts_payload.get("error"):
+        return jsonify(accounts_payload), 400
+
+    selected_accounts = rule_store.get_selected_accounts(workspace_id)
+    return jsonify(
+        {
+            "accounts": accounts_payload.get("accounts", []),
+            "selected_account_ids": selected_accounts,
+        }
+    )
+
+
+@app.route("/api/meta/accounts/selection", methods=["POST"])
+def set_meta_account_selection():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_EDIT_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = (user_id, membership)
+    payload = request.get_json(silent=True) or {}
+    account_ids = payload.get("account_ids") or []
+    if not isinstance(account_ids, list):
+        return jsonify({"error": "account_ids must be a list"}), 400
+    normalized = sorted({str(account_id).strip() for account_id in account_ids if str(account_id).strip()})
+    if not normalized:
+        return jsonify({"error": "Select at least one account."}), 400
+    selected = rule_store.set_selected_accounts(workspace_id, normalized)
+    return jsonify({"selected_account_ids": selected})
+
+
+@app.route("/api/meta/violations/action", methods=["POST"])
+def apply_meta_violation_action():
+    workspace_id, user_id, membership, auth_error = _authorize_workspace_request(
+        required_roles=RULE_EDIT_ALLOWED_ROLES
+    )
+    if auth_error:
+        return auth_error
+    _ = membership
+    payload = request.get_json(silent=True) or {}
+    action = (payload.get("action") or "").strip().lower()
+    if action == "override":
+        override = rule_store.upsert_override(workspace_id=workspace_id, payload=payload, actor_id=user_id)
+        return jsonify({"override": override})
+    result, action_error = rule_store.apply_violation_action(
+        workspace_id=workspace_id,
+        payload=payload,
+        actor_id=user_id,
+    )
+    if action_error:
+        return jsonify({"error": action_error}), 400
+    return jsonify({"result": result})
 
 
 @app.route("/api/google/autofill", methods=["POST"])
