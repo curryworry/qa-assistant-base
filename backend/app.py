@@ -24,6 +24,7 @@ from google_planner.llm_planner import (
     generate_campaign_plan,
 )
 from rule_engine import RuleEngineStore
+from rule_engine_supabase import SupabaseRuleEngineStore
 
 # Placeholder for client - will be initialized per request or globally if token is static
 # Ideally pass token from frontend or headers, but for MVP we use env var
@@ -57,7 +58,28 @@ SUPABASE_SECRET_KEY = (
 REPORT_RUN_ALLOWED_ROLES = {"owner", "admin", "analyst"}
 RULE_EDIT_ALLOWED_ROLES = {"owner", "admin"}
 RULE_VIEW_ALLOWED_ROLES = {"owner", "admin", "analyst", "viewer"}
-rule_store = RuleEngineStore()
+RULE_STORE_BACKEND = (os.getenv("RULE_STORE_BACKEND") or "supabase").strip().lower()
+
+
+def _build_rule_store():
+    if RULE_STORE_BACKEND == "supabase" and SUPABASE_URL and SUPABASE_SECRET_KEY:
+        try:
+            supabase_store = SupabaseRuleEngineStore(
+                supabase_url=SUPABASE_URL,
+                supabase_service_key=SUPABASE_SECRET_KEY,
+            )
+            if supabase_store.is_ready():
+                print("Rule store backend: supabase")
+                return supabase_store
+            print("Rule store backend fallback: json (Supabase rule table unavailable)")
+        except Exception as e:
+            print(f"Rule store backend fallback: json (Supabase init error: {e})")
+    else:
+        print("Rule store backend: json")
+    return RuleEngineStore()
+
+
+rule_store = _build_rule_store()
 
 
 def _is_valid_uuid(value):
