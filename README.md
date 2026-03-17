@@ -72,7 +72,13 @@ If Supabase rule table is unavailable, backend falls back to local JSON store to
 
 #### Render cron for nightly rule evaluation
 
-Example daily call (set in Render Cron Job):
+Recommended Cron command (direct runner, avoids HTTP timeout limits):
+
+```bash
+python3 scripts/run_nightly_rule_engine.py
+```
+
+Alternative HTTP call (works for small runs):
 
 ```bash
 curl -X POST "$BACKEND_URL/api/meta/rules/evaluate/nightly" \

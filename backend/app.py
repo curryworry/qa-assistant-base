@@ -669,13 +669,20 @@ def evaluate_meta_rules_nightly():
     cron_error = _authorize_cron_request()
     if cron_error:
         return cron_error
+    summary, run_error = _run_nightly_rule_evaluation()
+    if run_error:
+        return jsonify({"error": run_error}), 500
+    return jsonify(summary)
+
+
+def _run_nightly_rule_evaluation():
     if not client:
-        return jsonify({"error": "Meta Client not initialized. Check server logs/env vars."}), 500
+        return None, "Meta Client not initialized. Check server logs/env vars."
 
     try:
         workspace_ids = rule_store.list_workspace_ids()[: max(RULE_ENGINE_MAX_WORKSPACES_PER_RUN, 1)]
     except Exception as e:
-        return jsonify({"error": f"Failed to list workspaces for nightly evaluation: {e}"}), 500
+        return None, f"Failed to list workspaces for nightly evaluation: {e}"
 
     summary = {
         "workspaces_seen": len(workspace_ids),
@@ -763,7 +770,7 @@ def evaluate_meta_rules_nightly():
 
         summary["workspace_results"].append(workspace_result)
 
-    return jsonify(summary)
+    return summary, None
 
 
 @app.route("/api/meta/violations", methods=["GET"])
