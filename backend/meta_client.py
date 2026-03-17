@@ -116,6 +116,53 @@ class MetaClient:
         except Exception as e:
             return self._error_payload(e, "Failed to fetch accessible ad accounts")
 
+    def get_active_campaigns_for_account(self, account_id, max_campaigns=25):
+        try:
+            normalized_account_id = str(account_id or "").strip()
+            if normalized_account_id.lower().startswith("act_"):
+                normalized_account_id = normalized_account_id[4:]
+            if not normalized_account_id:
+                return {"campaigns": [], "account_id": ""}
+
+            endpoint = f"https://graph.facebook.com/v24.0/act_{normalized_account_id}/campaigns"
+            params = {
+                "fields": "id,name,status,effective_status,start_time,stop_time",
+                "limit": 100,
+                "access_token": self.access_token,
+            }
+            campaigns = []
+            url = endpoint
+            while url and len(campaigns) < max(max_campaigns, 1):
+                response = requests.get(url, params=params if url == endpoint else None, timeout=20)
+                if not response.ok:
+                    return self._error_payload(
+                        Exception(f"{response.status_code} {response.text}"),
+                        "Failed to fetch campaigns for account",
+                    )
+                payload = response.json()
+                for row in payload.get("data", []):
+                    effective = str(row.get("effective_status") or row.get("status") or "").upper()
+                    if "ACTIVE" not in effective:
+                        continue
+                    campaigns.append(
+                        {
+                            "id": row.get("id"),
+                            "name": row.get("name") or row.get("id"),
+                            "status": effective,
+                        }
+                    )
+                    if len(campaigns) >= max(max_campaigns, 1):
+                        break
+                paging = payload.get("paging", {})
+                url = paging.get("next")
+                params = None
+            return {
+                "account_id": normalized_account_id,
+                "campaigns": campaigns,
+            }
+        except Exception as e:
+            return self._error_payload(e, "Failed to fetch campaigns for account")
+
     def _format_date(self, date_str):
         if not date_str:
             return None

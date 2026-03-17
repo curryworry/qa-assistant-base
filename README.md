@@ -43,6 +43,9 @@ Provide these env vars (the backend uses `python-dotenv` to load them):
 - `SUPABASE_URL` (required for tenant enforcement on `/api/report/*`)
 - `SUPABASE_SECRET_KEY` (required for workspace membership checks)
 - `RULE_STORE_BACKEND` (optional: `supabase` or `json`, default: `supabase`)
+- `RULE_ENGINE_CRON_SECRET` (required for nightly batch evaluation endpoint)
+- `RULE_ENGINE_MAX_CAMPAIGNS_PER_ACCOUNT` (optional, default: `25`)
+- `RULE_ENGINE_MAX_WORKSPACES_PER_RUN` (optional, default: `1000`)
 - `OPENAI_API_KEY` (required only for Google planner when provider is `openai`)
 - `OPENAI_MODEL` (optional, default: `gpt-5`)
 - `GEMINI_API_KEY` (required only for Google planner when provider is `gemini`)
@@ -66,6 +69,15 @@ Rule engine state is designed to run from Supabase for multi-user deployments.
 3. Ensure `RULE_STORE_BACKEND=supabase` (default).
 
 If Supabase rule table is unavailable, backend falls back to local JSON store to avoid runtime breakage.
+
+#### Render cron for nightly rule evaluation
+
+Example daily call (set in Render Cron Job):
+
+```bash
+curl -X POST "$BACKEND_URL/api/meta/rules/evaluate/nightly" \
+  -H "X-Rule-Engine-Secret: $RULE_ENGINE_CRON_SECRET"
+```
 
 ### 2) Frontend
 
@@ -209,6 +221,9 @@ The backend is intentionally small and exposes these endpoints:
     - Enables/disables a rule (`owner/admin`).
   - `POST /api/meta/rules/evaluate`
     - Forced evaluation now (requires `campaign_id`, `owner/admin`).
+  - `POST /api/meta/rules/evaluate/nightly`
+    - Cron endpoint for nightly multi-workspace evaluation.
+    - Requires `X-Rule-Engine-Secret: <RULE_ENGINE_CRON_SECRET>` header (or bearer token with same secret).
   - `GET /api/meta/violations`
     - Returns current violation snapshot for Dashboard.
   - `POST /api/meta/violations/action`

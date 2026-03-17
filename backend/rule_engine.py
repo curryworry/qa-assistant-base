@@ -293,6 +293,10 @@ class RuleEngineStore:
             state = self._workspace_state(workspace_id)
             return list(state.selected_accounts)
 
+    def list_workspace_ids(self) -> list[str]:
+        with self._lock:
+            return sorted(list((self._data.get("workspaces") or {}).keys()))
+
     def set_selected_accounts(self, workspace_id: str, account_ids: list[str]) -> list[str]:
         with self._lock:
             state = self._workspace_state(workspace_id)

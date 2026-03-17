@@ -59,6 +59,13 @@ REPORT_RUN_ALLOWED_ROLES = {"owner", "admin", "analyst"}
 RULE_EDIT_ALLOWED_ROLES = {"owner", "admin"}
 RULE_VIEW_ALLOWED_ROLES = {"owner", "admin", "analyst", "viewer"}
 RULE_STORE_BACKEND = (os.getenv("RULE_STORE_BACKEND") or "supabase").strip().lower()
+RULE_ENGINE_CRON_SECRET = (os.getenv("RULE_ENGINE_CRON_SECRET") or "").strip()
+RULE_ENGINE_MAX_CAMPAIGNS_PER_ACCOUNT = int(
+    os.getenv("RULE_ENGINE_MAX_CAMPAIGNS_PER_ACCOUNT") or "25"
+)
+RULE_ENGINE_MAX_WORKSPACES_PER_RUN = int(
+    os.getenv("RULE_ENGINE_MAX_WORKSPACES_PER_RUN") or "1000"
+)
 
 
 def _build_rule_store():
@@ -270,6 +277,19 @@ def _authorize_workspace_request(required_roles=None):
         )
 
     return workspace_id, user_id, membership, None
+
+
+def _authorize_cron_request():
+    if not RULE_ENGINE_CRON_SECRET:
+        return jsonify({"error": "RULE_ENGINE_CRON_SECRET is not configured on backend."}), 500
+    secret_header = (request.headers.get("X-Rule-Engine-Secret") or "").strip()
+    if not secret_header:
+        auth_header = request.headers.get("Authorization") or ""
+        if auth_header.startswith("Bearer "):
+            secret_header = auth_header[len("Bearer ") :].strip()
+    if not secret_header or not hmac.compare_digest(secret_header, RULE_ENGINE_CRON_SECRET):
+        return jsonify({"error": "Unauthorized: invalid cron secret."}), 401
+    return None
 
 
 def _get_user_workspaces(user_id):
@@ -642,6 +662,108 @@ def evaluate_meta_rules_now():
         source="manual_forced_run",
     )
     return jsonify({"evaluation": evaluation, "campaign_id": campaign_id})
+
+
+@app.route("/api/meta/rules/evaluate/nightly", methods=["POST"])
+def evaluate_meta_rules_nightly():
+    cron_error = _authorize_cron_request()
+    if cron_error:
+        return cron_error
+    if not client:
+        return jsonify({"error": "Meta Client not initialized. Check server logs/env vars."}), 500
+
+    try:
+        workspace_ids = rule_store.list_workspace_ids()[: max(RULE_ENGINE_MAX_WORKSPACES_PER_RUN, 1)]
+    except Exception as e:
+        return jsonify({"error": f"Failed to list workspaces for nightly evaluation: {e}"}), 500
+
+    summary = {
+        "workspaces_seen": len(workspace_ids),
+        "workspaces_processed": 0,
+        "accounts_processed": 0,
+        "campaigns_seen": 0,
+        "campaigns_evaluated": 0,
+        "campaigns_failed": 0,
+        "violations_detected": 0,
+        "workspace_results": [],
+        "filters": {
+            "campaign_status": "ACTIVE only",
+            "spend_last_7_days": "not yet implemented",
+        },
+    }
+
+    for workspace_id in workspace_ids:
+        workspace_result = {
+            "workspace_id": workspace_id,
+            "accounts": [],
+            "campaigns_evaluated": 0,
+            "campaigns_failed": 0,
+            "violations_detected": 0,
+        }
+        try:
+            selected_accounts = rule_store.get_selected_accounts(workspace_id)
+        except Exception as e:
+            workspace_result["error"] = f"Failed to load selected accounts: {e}"
+            summary["workspace_results"].append(workspace_result)
+            continue
+
+        if not selected_accounts:
+            workspace_result["skipped"] = "no_selected_accounts"
+            summary["workspace_results"].append(workspace_result)
+            continue
+
+        summary["workspaces_processed"] += 1
+        for account_id in selected_accounts:
+            account_result = {
+                "account_id": str(account_id),
+                "campaigns_seen": 0,
+                "campaigns_evaluated": 0,
+                "campaigns_failed": 0,
+                "violations_detected": 0,
+            }
+            campaigns_payload = client.get_active_campaigns_for_account(
+                account_id=account_id,
+                max_campaigns=RULE_ENGINE_MAX_CAMPAIGNS_PER_ACCOUNT,
+            )
+            if campaigns_payload.get("error"):
+                account_result["error"] = campaigns_payload.get("error")
+                workspace_result["accounts"].append(account_result)
+                continue
+
+            campaigns = campaigns_payload.get("campaigns") or []
+            account_result["campaigns_seen"] = len(campaigns)
+            summary["accounts_processed"] += 1
+            summary["campaigns_seen"] += len(campaigns)
+
+            for campaign in campaigns:
+                campaign_id = str(campaign.get("id") or "").strip()
+                if not campaign_id:
+                    continue
+                report, report_error = _build_meta_report(campaign_id)
+                if report_error:
+                    account_result["campaigns_failed"] += 1
+                    workspace_result["campaigns_failed"] += 1
+                    summary["campaigns_failed"] += 1
+                    continue
+                evaluation = rule_store.evaluate_report(
+                    workspace_id=workspace_id,
+                    report=report,
+                    actor_id="system:nightly",
+                    source="nightly_batch",
+                )
+                violations = evaluation.get("violations") or []
+                account_result["campaigns_evaluated"] += 1
+                workspace_result["campaigns_evaluated"] += 1
+                summary["campaigns_evaluated"] += 1
+                account_result["violations_detected"] += len(violations)
+                workspace_result["violations_detected"] += len(violations)
+                summary["violations_detected"] += len(violations)
+
+            workspace_result["accounts"].append(account_result)
+
+        summary["workspace_results"].append(workspace_result)
+
+    return jsonify(summary)
 
 
 @app.route("/api/meta/violations", methods=["GET"])

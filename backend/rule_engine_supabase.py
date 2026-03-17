@@ -176,3 +176,17 @@ class SupabaseRuleEngineStore(RuleEngineStore):
     def set_selected_accounts(self, workspace_id: str, account_ids: list[str]) -> list[str]:
         self._prepare_workspace(workspace_id)
         return super().set_selected_accounts(workspace_id, account_ids)
+
+    def list_workspace_ids(self) -> list[str]:
+        response = requests.get(
+            f"{self.supabase_url}/rest/v1/{self.table_name}",
+            params={"select": "workspace_id", "order": "workspace_id.asc", "limit": 10000},
+            headers=self._headers(),
+            timeout=15,
+        )
+        if not response.ok:
+            raise RuntimeError(
+                f"Failed to list workspaces from Supabase rule store ({response.status_code})."
+            )
+        rows = response.json()
+        return [str((row or {}).get("workspace_id")) for row in rows if (row or {}).get("workspace_id")]
