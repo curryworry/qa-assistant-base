@@ -15,6 +15,8 @@ class MetaClient:
         self.app_id = app_id or os.getenv('META_APP_ID')
         self.app_secret = app_secret or os.getenv('META_APP_SECRET')
         self.identity_cache = {} # Cache for names/handles
+        self.page_instagram_cache = {} # Cache page id -> connected instagram node
+        self.instagram_media_username_cache = {} # Cache instagram media id -> username
         
         if not self.access_token:
             raise ValueError("Access Token is required")
@@ -398,6 +400,7 @@ class MetaClient:
             AdCreative.Field.image_url,
             AdCreative.Field.thumbnail_url,
             AdCreative.Field.video_id,
+            'effective_instagram_media_id',
             'degrees_of_freedom_spec',
         ]
 
@@ -511,20 +514,140 @@ class MetaClient:
     def _resolve_identity_name(self, object_id, type_hint='page'):
         if not object_id:
             return None
-        
-        if object_id in self.identity_cache:
-            return self.identity_cache[object_id]
+
+        cache_key = f"{type_hint}:{object_id}"
+        if cache_key in self.identity_cache:
+            return self.identity_cache[cache_key]
             
         try:
+            if type_hint == 'instagram':
+                endpoint = f"https://graph.facebook.com/v24.0/{object_id}"
+                response = requests.get(
+                    endpoint,
+                    params={"fields": "username,name", "access_token": self.access_token},
+                    timeout=20,
+                )
+                if response.ok:
+                    payload = response.json()
+                    name = payload.get('username') or payload.get('name')
+                    if name:
+                        self.identity_cache[cache_key] = name
+                        return name
+
             # Generic node fetch to be flexible
             # For Pages: name. For IG Users: username.
             node = Page(object_id).api_get(fields=['name', 'username'])
             name = node.get('name') or node.get('username') or object_id
-            self.identity_cache[object_id] = name
+            self.identity_cache[cache_key] = name
             return name
         except Exception:
             # Fallback if permission issues or not found
             return object_id
+
+    @staticmethod
+    def _looks_like_id(value):
+        if value is None:
+            return False
+        return str(value).strip().isdigit()
+
+    @staticmethod
+    def _preferred_ig_label(node):
+        if not isinstance(node, dict):
+            return None
+        return node.get("username") or node.get("name")
+
+    def _get_page_connected_instagram(self, page_id):
+        if not page_id:
+            return None
+        page_id = str(page_id)
+        if page_id in self.page_instagram_cache:
+            return self.page_instagram_cache[page_id]
+        try:
+            page_endpoint = f"https://graph.facebook.com/v24.0/{page_id}"
+            page_response = requests.get(
+                page_endpoint,
+                params={
+                    "fields": (
+                        "connected_instagram_account{id,username,name},"
+                        "instagram_business_account{id,username,name}"
+                    ),
+                    "access_token": self.access_token,
+                },
+                timeout=20,
+            )
+            best = None
+            if page_response.ok:
+                payload = page_response.json() or {}
+                candidates = [
+                    payload.get("instagram_business_account"),
+                    payload.get("connected_instagram_account"),
+                ]
+                for candidate in candidates:
+                    if not isinstance(candidate, dict):
+                        continue
+                    label = self._preferred_ig_label(candidate)
+                    if label and not self._looks_like_id(label):
+                        best = candidate
+                        break
+                    if candidate.get("id") and best is None:
+                        best = candidate
+
+            self.page_instagram_cache[page_id] = best if isinstance(best, dict) else None
+            return self.page_instagram_cache[page_id]
+        except Exception:
+            self.page_instagram_cache[page_id] = None
+            return None
+
+    def _get_instagram_username_from_media(self, media_id):
+        media_id = str(media_id or "").strip()
+        if not media_id:
+            return None
+        if media_id in self.instagram_media_username_cache:
+            return self.instagram_media_username_cache[media_id]
+        endpoint = f"https://graph.facebook.com/v24.0/{media_id}"
+        username = None
+        try:
+            response = requests.get(
+                endpoint,
+                params={"fields": "username", "access_token": self.access_token},
+                timeout=20,
+            )
+            if response.ok:
+                username = (response.json() or {}).get("username")
+                if username and self._looks_like_id(username):
+                    username = None
+        except Exception:
+            username = None
+        self.instagram_media_username_cache[media_id] = username
+        return username
+
+    def _resolve_instagram_name(self, instagram_id=None, page_id=None, media_id=None):
+        instagram_id = str(instagram_id) if instagram_id else None
+        page_id = str(page_id) if page_id else None
+
+        if instagram_id:
+            direct_name = self._resolve_identity_name(instagram_id, 'instagram')
+            if direct_name and direct_name != instagram_id and not self._looks_like_id(direct_name):
+                return direct_name
+
+        connected = self._get_page_connected_instagram(page_id) if page_id else None
+        if isinstance(connected, dict):
+            connected_name = self._preferred_ig_label(connected) or connected.get("id")
+            connected_id = connected.get("id")
+            if connected_name and not self._looks_like_id(connected_name):
+                if connected_id:
+                    self.identity_cache[f"instagram:{connected_id}"] = connected_name
+                if instagram_id:
+                    self.identity_cache[f"instagram:{instagram_id}"] = connected_name
+                return connected_name
+
+        media_username = self._get_instagram_username_from_media(media_id)
+        if media_username:
+            if instagram_id:
+                self.identity_cache[f"instagram:{instagram_id}"] = media_username
+            return media_username
+
+        return instagram_id or "N/A"
 
     def _parse_creative(self, creative, video_raw=None):
         """Process a raw creative dict (from batch or SDK) into the standard output shape.
@@ -551,7 +674,12 @@ class MetaClient:
             photo_data.get('instagram_actor_id') or
             video_data.get('instagram_actor_id')
         )
-        instagram_handle = self._resolve_identity_name(instagram_id, 'instagram') if instagram_id else "N/A"
+        effective_instagram_media_id = creative.get('effective_instagram_media_id')
+        instagram_handle = self._resolve_instagram_name(
+            instagram_id=instagram_id,
+            page_id=page_id,
+            media_id=effective_instagram_media_id,
+        )
 
         # --- Content Extraction ---
         headline = None
@@ -749,6 +877,7 @@ class MetaClient:
             AdCreative.Field.image_url,
             AdCreative.Field.thumbnail_url,
             AdCreative.Field.video_id,
+            'effective_instagram_media_id',
             # 'instagram_actor_id', # Removed to avoid warning/error - check story_spec instead
             'degrees_of_freedom_spec', # Enhancements info
             # 'creative_features_spec', # Caused 400 Error - Access via dof_spec if present
@@ -781,7 +910,12 @@ class MetaClient:
                 photo_data.get('instagram_actor_id') or 
                 video_data.get('instagram_actor_id')
             )
-            instagram_handle = self._resolve_identity_name(instagram_id, 'instagram') if instagram_id else "N/A"
+            effective_instagram_media_id = creative.get('effective_instagram_media_id')
+            instagram_handle = self._resolve_instagram_name(
+                instagram_id=instagram_id,
+                page_id=page_id,
+                media_id=effective_instagram_media_id,
+            )
             
             # --- Content Extraction ---
             headline = None
