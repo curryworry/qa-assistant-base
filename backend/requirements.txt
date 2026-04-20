@@ -4,6 +4,3 @@ python-dotenv
 flask-cors
 gunicorn
 requests
-openai
-google-genai
-beautifulsoup4

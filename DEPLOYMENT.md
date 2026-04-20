@@ -1,86 +1,38 @@
-# Deployment Guide
+# Deployment Guide (Render Only)
 
-This guide covers production deployment for the monorepo using:
-- Render for the Flask backend (`backend/`)
-- Vercel for the Vite frontend (`frontend/`)
-- Supabase for user authentication and workspace authorization
+This version is backend + frontend only, with password auth and no Supabase.
 
-## 1. Supabase Prerequisites
+## 1) Backend (Render Web Service)
 
-The app now requires Supabase for login and tenant enforcement.
+Service settings:
+- Root Directory: `backend`
+- Runtime: `Python 3`
+- Build Command: `pip install -r requirements.txt`
+- Start Command: `gunicorn app:app`
 
-Configure a Supabase project with:
-- Auth enabled for email OTP / magic link sign-in
-- `workspaces` table
-- `workspace_members` table
-- A trigger/policy flow that creates owner membership when a workspace is created by a user
+Required env vars:
+- `ACCESS_TOKEN`
+- `META_APP_ID`
+- `META_APP_SECRET`
+- `ACCESS_USER`
+- `ACCESS_PASS`
 
-Backend expectations:
-- `workspace_members` contains `workspace_id`, `user_id`, and `role`
-- `workspaces` contains `id`, `name`, `created_at`, and `created_by`
+Optional env vars:
+- `ACCESS_TOKEN_SECRET`
+- `ACCESS_TOKEN_MAX_AGE_SECONDS`
 
-## 2. Backend Deployment (Render)
+## 2) Frontend (Render Static Site or Vercel)
 
-1. Create a Render Web Service:
-   - Root Directory: `backend`
-   - Runtime: `Python 3`
-   - Build Command: `pip install -r requirements.txt`
-   - Start Command: `gunicorn app:app`
-2. Add backend environment variables:
-   - `ACCESS_TOKEN`
-   - `META_APP_ID`
-   - `META_APP_SECRET`
-   - `SUPABASE_URL`
-   - `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`)
-   - `GEMINI_API_KEY` (if using Gemini for Google planner)
-   - `GEMINI_MODEL` (optional)
-   - `OPENAI_API_KEY` (if using OpenAI for Google planner)
-   - `OPENAI_MODEL` (optional)
-   - `LLM_PROVIDER` (optional default: `gemini` or `openai`)
-   - `ACCESS_USER` (optional)
-   - `ACCESS_PASS` (optional)
-3. Deploy and keep the backend URL (example: `https://qa-assistant-backend.onrender.com`).
+Build settings:
+- Root Directory: `frontend`
+- Build Command: `npm install && npm run build`
+- Publish Directory: `dist`
 
-Notes:
-- `/api/report/*` and `/api/me/*` require Supabase configuration.
-- If either `ACCESS_USER` or `ACCESS_PASS` is set, both are required.
-- Render free services may cold start after inactivity.
+Required frontend env var:
+- `VITE_API_URL=https://<your-backend>.onrender.com`
 
-## 3. Frontend Deployment (Vercel)
+## 3) Verification
 
-1. Create/import a Vercel project:
-   - Root Directory: `frontend`
-   - Framework Preset: `Vite`
-2. Add frontend environment variables:
-   - `VITE_API_URL` = Render backend URL
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_PUBLISHABLE_KEY`
-3. Deploy.
-
-## 4. API Health Checks
-
-After deployment, verify:
-- Backend health: `GET /api/health`
-- Backend root health: `GET /`
-- Frontend can sign in with Supabase email OTP
-- Frontend can load/create workspace and run a campaign report
-
-## 5. Local Development
-
-Backend:
-```bash
-cd backend
-pip install -r requirements.txt
-python app.py
-```
-
-Frontend:
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Required local env vars:
-- Backend: `ACCESS_TOKEN`, `META_APP_ID`, `META_APP_SECRET`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`
-- Frontend: `VITE_API_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`
+- `GET https://<backend>/api/health`
+- Sign in from frontend with `ACCESS_USER` / `ACCESS_PASS`
+- Run a report by campaign ID
